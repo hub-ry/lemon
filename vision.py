@@ -40,7 +40,7 @@ OUTFIT_PROMPT = (
 # gets full coverage. A random deep sample of the rest lets vision promote
 # sleepers that text search buried.
 VISION_WINDOW = 8
-DISCOVERY_SAMPLE = 5
+DISCOVERY_SAMPLE = 2
 
 # Bump when the prompts change; stale cache rows then never match.
 PROMPT_VERSION = 2

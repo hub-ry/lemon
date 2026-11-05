@@ -264,6 +264,65 @@ def scrape_once(query: str, expand: bool = True) -> list[dict]:
 
 
 @st.cache_data(ttl=3600)
+def similar_items(seed_url: str, limit: int = 24) -> list[dict]:
+    """Depop's own 'more like this' feed for one listing, mapped to the
+    standard listing dict. The API rejects out-of-browser callers, so the
+    fetch runs inside a live product page."""
+    browser = get_healthy_browser()
+    page = browser.new_page(
+        user_agent=random.choice(USER_AGENTS),
+        viewport={"width": 1440, "height": 900},
+    )
+    try:
+        page.goto(seed_url, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(4000)
+        slug = seed_url.rstrip("/").split("/")[-1]
+        script = """
+        async () => {
+          const bySlug = "https://webapi.depop.com/presentation/api/v1/products/by-slug/__SLUG__/";
+          const r1 = await fetch(bySlug);
+          if (!r1.ok) return [];
+          const j1 = await r1.json();
+          const r2 = await fetch("https://webapi.depop.com/presentation/api/v1/products/" + j1.id + "/similar/?limit=__LIMIT__");
+          if (!r2.ok) return [];
+          const s = await r2.json();
+          return (s.objects || []).map(o => ({
+            slug: o.slug,
+            brand: o.brand_name,
+            description: o.description,
+            category: o.category_name,
+            price: (o.pricing || {}).display_price?.headline_price?.amount,
+            image: (o.pictures || [])[0]?.formats?.P0?.url,
+          })).filter(o => o.slug && o.image && o.slug !== "__SEED_SLUG__");
+        }
+        """
+        script = (
+            script.replace("__SLUG__", slug)
+            .replace("__SEED_SLUG__", slug)
+            .replace("__LIMIT__", str(limit))
+        )
+        raw = page.evaluate(script)
+    except PlaywrightError:
+        return []
+    finally:
+        page.close()
+
+    items = []
+    for obj in raw:
+        title_line = (obj.get("description") or "").split("\n")[0].strip()
+        title = f"{obj.get('brand') or ''} {title_line}".strip() or obj.get("slug", "")
+        price = obj.get("price") or ""
+        items.append({
+            "title": title,
+            "price": f"${price}" if price else "",
+            "url": "https://www.depop.com/products/" + obj["slug"] + "/",
+            "image_url": obj["image"],
+            "category": obj.get("category") or "",
+        })
+    return items
+
+
+@st.cache_data(ttl=3600)
 def search_listings(
     query: str, sort_by_score: bool = True, expand: bool = True
 ) -> list[dict]:

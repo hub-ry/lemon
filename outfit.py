@@ -5,7 +5,7 @@ import json
 import random
 import re
 
-from search import search_listings
+from search import search_listings, similar_items
 from style_data import style_brands
 from vision import rank_outfits, rerank_pool
 
@@ -184,7 +184,7 @@ PICK_WINDOW = 8
 
 # Candidates assembled per requested outfit, so vision judging has a
 # spread to choose from.
-OUTFIT_CANDIDATE_MULTIPLE = 3
+OUTFIT_CANDIDATE_MULTIPLE = 2
 
 
 def _sample_outfits(
@@ -306,7 +306,7 @@ def _filter_wrong_gender(items: list[dict], gender: str) -> list[dict]:
 DENY_BRANDS = (
     "shein", "cider", "romwe", "boohoo", "fashion nova",
     "prettylittlething", "zaful", "temu", "aliexpress", "zara",
-    "express",
+    "express", "boohooman",
 )
 _DENY_RE = re.compile(r"\b(" + "|".join(DENY_BRANDS) + r")\b", re.IGNORECASE)
 
@@ -317,6 +317,32 @@ def _filter_denied(items: list[dict]) -> list[dict]:
     if len(kept) != len(items):
         print(f"deny-list removed {len(items) - len(kept)} items")
     return kept
+
+
+def _crawl_similar(pools: dict, gender: str) -> dict:
+    """Extend each pool with Depop's similar-items feed from its head
+    item. The discovery graph feeds outfit candidates; vision can then
+    promote sleepers that text search never ranked."""
+    for slot, items in pools.items():
+        if not items:
+            continue
+        seed = items[0]
+        crawled = similar_items(seed["url"], limit=24)
+        crawled = _filter_wrong_gender(crawled, gender)
+        crawled = _filter_denied(crawled)
+        style = seed.get("style") or "Default"
+        for item in crawled:
+            crawled_slot = _classify_title(item["title"])
+            if crawled_slot is None:
+                continue
+            target = pools[crawled_slot]
+            if any(existing["url"] == item["url"] for existing in target):
+                continue
+            item["query"] = "similar:" + seed["url"].rstrip("/").split("/")[-1]
+            item["slot"] = crawled_slot
+            item["style"] = style
+            target.append(item)
+    return pools
 
 
 def _pad_slot(
@@ -442,6 +468,7 @@ def outfit_candidates_from_styles(
         for slot, items in pools.items()
     }
     pools = {slot: _filter_denied(items) for slot, items in pools.items()}
+    pools = _crawl_similar(pools, gender)
     style_label = ", ".join(styles) or "Default"
     for slot, garment in GARMENTS.items():
         pools[slot] = _pad_slot(
