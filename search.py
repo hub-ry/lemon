@@ -260,15 +260,17 @@ def scrape_once(query: str) -> list[dict]:
 
 
 @st.cache_data(ttl=3600)
-def search_listings(query: str) -> list[dict]:
-    """Scrape, score, and rank the first NUM_LISTINGS listings for a query.
+def search_listings(query: str, sort_by_score: bool = True) -> list[dict]:
+    """Scrape listings for a query. With `sort_by_score` (default), score
+    and rank by profile terms; otherwise keep Depop's relevance order.
 
     Results are cached per query for 1 hour, so repeated outfit searches
     reuse the last scrape instead of launching Playwright again.
     """
-    ensure_mock_profile()
-    profile = load_profile()
-    taste_words = generate_taste_profile()
+    if sort_by_score:
+        ensure_mock_profile()
+        profile = load_profile()
+        taste_words = generate_taste_profile()
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             listings = scrape_once(query)
@@ -280,11 +282,12 @@ def search_listings(query: str) -> list[dict]:
             time.sleep(delay)
             continue
 
-        for listing in listings:
-            listing["score"] = score_listing(
-                listing["title"], profile, taste_words
-            )
-        listings.sort(key=lambda item: item["score"], reverse=True)
+        if sort_by_score:
+            for listing in listings:
+                listing["score"] = score_listing(
+                    listing["title"], profile, taste_words
+                )
+            listings.sort(key=lambda item: item["score"], reverse=True)
         return listings
 
 
