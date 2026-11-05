@@ -55,15 +55,15 @@ STYLE_MAP = {
         "gorpcore trail sneakers",
     ],
     "Office Siren": [
-        "fitted turtleneck",
-        "silky camisole top",
+        "office siren fitted turtleneck",
+        "office siren camisole top",
         "office siren blazer",
         "office siren pencil skirt",
-        "kitten heels",
+        "office siren kitten heels",
     ],
     "Dark Academia": [
-        "white button up shirt",
-        "knit sweater vest",
+        "dark academia button up shirt",
+        "dark academia sweater vest",
         "dark academia blazer",
         "dark academia trousers",
         "dark academia loafers",
@@ -93,22 +93,22 @@ STYLE_MAP = {
         "minimalist plain t-shirt",
         "minimalist long sleeve shirt",
         "minimalist wool overcoat",
-        "straight leg trousers",
-        "minimal white sneakers",
+        "minimalist straight leg trousers",
+        "minimalist white sneakers",
     ],
     "Grunge": [
         "grunge band graphic tee",
         "grunge flannel shirt",
         "grunge denim jacket",
         "grunge ripped jeans",
-        "combat boots",
+        "grunge combat boots",
     ],
     "Preppy": [
-        "striped long sleeve shirt",
+        "preppy striped long sleeve shirt",
         "preppy polo shirt",
         "preppy cable knit sweater",
         "preppy chino trousers",
-        "loafers",
+        "preppy loafers",
     ],
 }
 
@@ -176,6 +176,41 @@ def rules_ok(top: dict, bottom: dict, shoes: dict, styles: list[str]) -> bool:
 PICK_WINDOW = 8
 
 
+def _sample_outfits(
+    unseen: dict,
+    styles: list[str],
+    seen_urls: set[str],
+    count: int,
+    max_attempts: int,
+    use_rules: bool,
+) -> list[dict]:
+    """Sample outfits from the head of each pool until `count` or give up.
+
+    With `use_rules`, a combination is kept only if `rules_ok` passes.
+    Kept items leave their pools and enter `seen_urls`, so nothing
+    repeats across calls.
+    """
+    outfits = []
+    attempts = 0
+    while len(outfits) < count and attempts < max_attempts:
+        attempts += 1
+        if any(not unseen[slot] for slot in unseen):
+            break
+        picks = {
+            slot: random.choice(unseen[slot][:PICK_WINDOW])
+            for slot in unseen
+        }
+        if use_rules and not rules_ok(
+            picks["top"], picks["bottom"], picks["shoes"], styles
+        ):
+            continue
+        outfits.append({"outfit": picks})
+        for slot in unseen:
+            unseen[slot].remove(picks[slot])
+            seen_urls.add(picks[slot]["url"])
+    return outfits
+
+
 def build_styled_outfits(
     pool: dict,
     styles: list[str],
@@ -183,33 +218,16 @@ def build_styled_outfits(
     count: int,
     max_attempts: int = 400,
 ) -> list[dict]:
-    """Up to `count` rule-compliant outfits, sampled without repeats.
-
-    Picks one item per slot (top, bottom, shoes) from the head of each
-    pool, keeps the combination only if `rules_ok` passes, and never
-    reuses a shown item.
-    """
+    """Up to `count` outfits: rules first, then relaxed as a fallback."""
     slots = ("top", "bottom", "shoes")
     unseen = {
         slot: [item for item in pool[slot] if item["url"] not in seen_urls]
         for slot in slots
     }
-    outfits = []
-    attempts = 0
-    while len(outfits) < count and attempts < max_attempts:
-        attempts += 1
-        if any(not unseen[slot] for slot in slots):
-            break
-        picks = {
-            slot: random.choice(unseen[slot][:PICK_WINDOW])
-            for slot in slots
-        }
-        if not rules_ok(picks["top"], picks["bottom"], picks["shoes"], styles):
-            continue
-        outfits.append({"outfit": picks})
-        for slot in slots:
-            unseen[slot].remove(picks[slot])
-            seen_urls.add(picks[slot]["url"])
+    outfits = _sample_outfits(unseen, styles, seen_urls, count, max_attempts, True)
+    if not outfits:
+        print("No rule-compliant outfits found; relaxing style rules.")
+        outfits = _sample_outfits(unseen, styles, seen_urls, count, max_attempts, False)
     return outfits
 
 
@@ -221,6 +239,16 @@ def _merge_pools(base: list[dict], extra: list[dict]) -> list[dict]:
         if item["url"] not in seen:
             seen.add(item["url"])
             merged.append(item)
+    return merged
+
+
+def _interleave(pools: list[list[dict]]) -> list[dict]:
+    """Round-robin across query pools, so no one query owns the head."""
+    merged = []
+    for index in range(max((len(pool) for pool in pools), default=0)):
+        for pool in pools:
+            if index < len(pool):
+                merged.append(pool[index])
     return merged
 
 
@@ -290,17 +318,17 @@ def outfit_candidates_from_styles(
     to a vintage search for that garment.
     """
     styles = styles or []
-    pools: dict[str, list[dict]] = {slot: [] for slot in GARMENTS}
+    grouped: dict[str, list[list[dict]]] = {slot: [] for slot in GARMENTS}
     for style in styles:
         for query in STYLE_MAP.get(style, []):
             # Route by the query's own words, never by item titles.
             slot = _classify_keyword(query)
-            pools[slot] = _merge_pools(
-                pools[slot],
+            grouped[slot].append(
                 _tag_items(
                     search_listings(query, sort_by_score=False), query, slot
-                ),
+                )
             )
+    pools = {slot: _interleave(groups) for slot, groups in grouped.items()}
     style_label = ", ".join(styles) or "Default"
     for slot, garment in GARMENTS.items():
         pools[slot] = _pad_slot(
