@@ -27,6 +27,14 @@ SCORE_PROMPT = (
     '{{"score": <integer 0-10>, "reason": "<up to 5 words>"}}'
 )
 
+OUTFIT_PROMPT = (
+    "You are an expert fashion stylist. Here are three clothing pieces: "
+    "a top, a bottom, and shoes, for the fashion style '{style}'. Judge "
+    "how well they work together as one cohesive outfit: color harmony, "
+    "silhouette, formality match, and style consistency. Reply with JSON "
+    'only: {{"score": <integer 0-10>, "reason": "<up to 8 words>"}}'
+)
+
 # Assembly only samples this many items from the pool head, so the head
 # gets full coverage. A random deep sample of the rest lets vision promote
 # sleepers that text search buried.
@@ -35,6 +43,9 @@ DISCOVERY_SAMPLE = 10
 
 _client = None
 _client_model = None
+# Per-process cache of fetched images; combos share items, so this cuts
+# repeat downloads during outfit judging.
+_DATA_URL_CACHE: dict[str, str] = {}
 
 
 def _get_client():
@@ -90,13 +101,17 @@ def _store(url: str, style: str, score: int, reason: str) -> None:
 
 def _image_data_url(url: str) -> str:
     """Download and inline the image; API servers cannot always reach CDNs."""
+    if url in _DATA_URL_CACHE:
+        return _DATA_URL_CACHE[url]
     response = requests.get(
         url, timeout=60, headers={"User-Agent": USER_AGENTS[0]}
     )
     response.raise_for_status()
     mime = response.headers.get("Content-Type", "image/jpeg").split(";")[0]
     encoded = base64.b64encode(response.content).decode()
-    return f"data:{mime};base64,{encoded}"
+    data_url = f"data:{mime};base64,{encoded}"
+    _DATA_URL_CACHE[url] = data_url
+    return data_url
 
 
 def _parse_score(raw: str) -> dict | None:
@@ -116,7 +131,29 @@ def _parse_score(raw: str) -> dict | None:
         score = int(score_match.group(1))
         if 0 <= score <= 10:
             return {"score": score, "reason": raw.strip()[:60]}
-    print(f"vision parse failed: {raw[:120]!r}")
+    return None
+
+
+def _ask_vision(content: list[dict]) -> dict | None:
+    """One vision call, retrying empty or truncated replies once."""
+    client, model = _get_client()
+    if client is None:
+        return None
+    raw = ""
+    for attempt in range(2):
+        response = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": content}],
+            max_tokens=300,
+            timeout=120,
+        )
+        raw = response.choices[0].message.content or ""
+        if raw.strip():
+            parsed = _parse_score(raw)
+            if parsed is not None:
+                return parsed
+        time.sleep(1.0)  # empty or truncated replies deserve a second try
+    print(f"vision parse failed after retries: {raw[:120]!r}")
     return None
 
 
@@ -127,36 +164,80 @@ def score_item_for_style(image_url: str, style: str) -> dict | None:
     cached = _cached(image_url, style)
     if cached is not None:
         return cached
-    client, model = _get_client()
-    if client is None:
-        return None
     try:
         data_url = _image_data_url(image_url)
     except requests.RequestException:
         return None
-    parsed = None
-    for attempt in range(2):
-        response = client.chat.completions.create(
-            model=model,
-            messages=[{
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": SCORE_PROMPT.format(style=style)},
-                    {"type": "image_url", "image_url": {"url": data_url}},
-                ],
-            }],
-            max_tokens=300,
-            timeout=120,
-        )
-        raw = response.choices[0].message.content or ""
-        if raw.strip():
-            parsed = _parse_score(raw)
-            if parsed is not None:
-                break
-        time.sleep(1.0)  # empty or truncated replies deserve a second try
+    parsed = _ask_vision([
+        {"type": "text", "text": SCORE_PROMPT.format(style=style)},
+        {"type": "image_url", "image_url": {"url": data_url}},
+    ])
     if parsed is not None:
         _store(image_url, style, parsed["score"], parsed["reason"])
     return parsed
+
+
+def score_outfit(outfit: dict, style: str) -> dict | None:
+    """Vision-judge one full outfit, cached by its item URLs."""
+    urls = [
+        item.get("image_url") for item in outfit.values()
+        if item.get("image_url")
+    ]
+    if not urls:
+        return None
+    cache_key = "|".join(sorted(urls))
+    cached = _cached(cache_key, style)
+    if cached is not None:
+        return cached
+    content: list[dict] = [
+        {"type": "text", "text": OUTFIT_PROMPT.format(style=style)}
+    ]
+    for url in urls:
+        try:
+            content.append(
+                {"type": "image_url", "image_url": {"url": _image_data_url(url)}}
+            )
+        except requests.RequestException:
+            return None
+    parsed = _ask_vision(content)
+    if parsed is not None:
+        _store(cache_key, style, parsed["score"], parsed["reason"])
+    return parsed
+
+
+def rank_outfits(candidates: list[dict], style: str) -> list[dict]:
+    """Vision-judge full outfits and order them best first. Unscored
+    candidates trail in their original order."""
+    if not candidates:
+        return candidates
+    scored: list[tuple[int, dict]] = []
+    unscored: list[dict] = []
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        futures = [
+            (
+                candidate,
+                executor.submit(score_outfit, candidate["outfit"], style),
+            )
+            for candidate in candidates
+        ]
+        for candidate, future in futures:
+            try:
+                result = future.result()
+            except Exception as exc:
+                print(
+                    f"outfit vision call failed for "
+                    f"{candidate.get('outfit', {}).get('top', {}).get('title', '')[:40]!r}: "
+                    f"{type(exc).__name__}"
+                )
+                result = None
+            if result is None:
+                unscored.append(candidate)
+            else:
+                candidate["outfit_score"] = result["score"]
+                candidate["outfit_reason"] = result["reason"]
+                scored.append((result["score"], candidate))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [candidate for _, candidate in scored] + unscored
 
 
 def rerank_pool(items: list[dict]) -> list[dict]:

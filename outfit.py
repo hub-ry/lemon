@@ -6,7 +6,7 @@ import random
 import re
 
 from search import search_listings
-from vision import rerank_pool
+from vision import rank_outfits, rerank_pool
 
 # Outfit slot -> garment word used in the search query.
 GARMENTS = {
@@ -181,6 +181,10 @@ def rules_ok(top: dict, bottom: dict, shoes: dict, styles: list[str]) -> bool:
 # order puts the best items first, so keep the picks near the top.
 PICK_WINDOW = 8
 
+# Candidates assembled per requested outfit, so vision judging has a
+# spread to choose from.
+OUTFIT_CANDIDATE_MULTIPLE = 3
+
 
 def _sample_outfits(
     unseen: dict,
@@ -224,17 +228,41 @@ def build_styled_outfits(
     count: int,
     max_attempts: int = 400,
 ) -> list[dict]:
-    """Up to `count` outfits: rules first, then relaxed as a fallback."""
+    """Up to `count` outfits: assemble several candidates per requested
+    outfit, vision-judge the full combos, and keep the best. Items in
+    discarded candidates stay available for later generates."""
     slots = ("top", "bottom", "shoes")
     unseen = {
         slot: [item for item in pool[slot] if item["url"] not in seen_urls]
         for slot in slots
     }
-    outfits = _sample_outfits(unseen, styles, seen_urls, count, max_attempts, True)
-    if not outfits:
+    # Sample against a local copy so discarded candidates never burn the
+    # app's seen set.
+    local_seen = set(seen_urls)
+    candidates = _sample_outfits(
+        unseen,
+        styles,
+        local_seen,
+        count * OUTFIT_CANDIDATE_MULTIPLE,
+        max_attempts,
+        True,
+    )
+    if not candidates:
         print("No rule-compliant outfits found; relaxing style rules.")
-        outfits = _sample_outfits(unseen, styles, seen_urls, count, max_attempts, False)
-    return outfits
+        candidates = _sample_outfits(
+            unseen,
+            styles,
+            local_seen,
+            count * OUTFIT_CANDIDATE_MULTIPLE,
+            max_attempts,
+            False,
+        )
+    ranked = rank_outfits(candidates, ", ".join(styles) or "Default")
+    kept = ranked[:count]
+    for outfit in kept:
+        for item in outfit["outfit"].values():
+            seen_urls.add(item["url"])
+    return kept
 
 
 def _merge_pools(base: list[dict], extra: list[dict]) -> list[dict]:
