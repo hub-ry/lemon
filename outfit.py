@@ -6,6 +6,7 @@ import random
 import re
 
 from search import search_listings
+from style_data import style_brands
 from vision import rank_outfits, rerank_pool
 
 # Outfit slot -> garment word used in the search query.
@@ -376,6 +377,16 @@ def _classify_keyword(keyword: str) -> str:
     return "top"
 
 
+def _classify_title(title: str) -> str | None:
+    """Slot from a listing title's garment words; None when unknown."""
+    lowered = title.lower()
+    for slot, words in GARMENT_WORDS.items():
+        for word in words:
+            if re.search(rf"\b{re.escape(word)}\b", lowered):
+                return slot
+    return None
+
+
 def outfit_candidates_from_styles(
     gender: str = "Unisex",
     styles: list[str] | None = None,
@@ -404,6 +415,27 @@ def outfit_candidates_from_styles(
                     style,
                 )
             )
+        for brand in style_brands(style):
+            full_query = " ".join(
+                part for part in (gender_term, brand) if part
+            )
+            brand_items = search_listings(
+                full_query, sort_by_score=False, expand=False
+            )
+            per_slot: dict[str, list[dict]] = {slot: [] for slot in GARMENTS}
+            for item in brand_items:
+                # Brand queries name no garment, so titles carry the slot
+                # signal; unknown garments are dropped, not guessed.
+                slot = _classify_title(item["title"])
+                if slot is None:
+                    continue
+                item["query"] = full_query
+                item["slot"] = slot
+                item["style"] = style
+                per_slot[slot].append(item)
+            for slot in GARMENTS:
+                if per_slot[slot]:
+                    grouped[slot].append(per_slot[slot])
     pools = {slot: _interleave(groups) for slot, groups in grouped.items()}
     pools = {
         slot: _filter_wrong_gender(items, gender)

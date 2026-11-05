@@ -14,6 +14,7 @@ import requests
 from openai import OpenAI
 
 from search import USER_AGENTS
+from style_data import style_context
 
 CACHE_PATH = Path(__file__).with_name("vision_cache.db")
 DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
@@ -39,7 +40,14 @@ OUTFIT_PROMPT = (
 # gets full coverage. A random deep sample of the rest lets vision promote
 # sleepers that text search buried.
 VISION_WINDOW = 8
-DISCOVERY_SAMPLE = 10
+DISCOVERY_SAMPLE = 5
+
+# Bump when the prompts change; stale cache rows then never match.
+PROMPT_VERSION = 2
+
+
+def _cache_key(url: str, style: str) -> str:
+    return f"v{PROMPT_VERSION}:{url}:{style}"
 
 _client = None
 _client_model = None
@@ -76,9 +84,9 @@ def _connect_cache() -> sqlite3.Connection:
     conn = sqlite3.connect(CACHE_PATH)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS vision_scores ("
-        "url TEXT NOT NULL, style TEXT NOT NULL, "
+        "key TEXT NOT NULL, style TEXT NOT NULL, "
         "score INTEGER NOT NULL, reason TEXT NOT NULL, "
-        "PRIMARY KEY (url, style))"
+        "PRIMARY KEY (key, style))"
     )
     return conn
 
@@ -86,8 +94,9 @@ def _connect_cache() -> sqlite3.Connection:
 def _cached(url: str, style: str) -> dict | None:
     with _connect_cache() as conn:
         row = conn.execute(
-            "SELECT score, reason FROM vision_scores WHERE url = ? AND style = ?",
-            (url, style),
+            "SELECT score, reason FROM vision_scores "
+            "WHERE key = ? AND style = ?",
+            (_cache_key(url, style), style),
         ).fetchone()
     if row is None:
         return None
@@ -97,11 +106,11 @@ def _cached(url: str, style: str) -> dict | None:
 def _store(url: str, style: str, score: int, reason: str) -> None:
     with _connect_cache() as conn:
         conn.execute(
-            "INSERT INTO vision_scores (url, style, score, reason) "
+            "INSERT INTO vision_scores (key, style, score, reason) "
             "VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(url, style) DO UPDATE SET score = excluded.score, "
+            "ON CONFLICT(key, style) DO UPDATE SET score = excluded.score, "
             "reason = excluded.reason",
-            (url, style, score, reason),
+            (_cache_key(url, style), style, score, reason),
         )
 
 
@@ -189,8 +198,12 @@ def score_item_for_style(image_url: str, style: str) -> dict | None:
         data_url = _image_data_url(image_url)
     except requests.RequestException:
         return None
+    prompt = SCORE_PROMPT.format(style=style)
+    context = style_context(style)
+    if context:
+        prompt = f"{prompt} {context}"
     parsed = _ask_vision([
-        {"type": "text", "text": SCORE_PROMPT.format(style=style)},
+        {"type": "text", "text": prompt},
         {"type": "image_url", "image_url": {"url": data_url}},
     ])
     if parsed is not None:
@@ -210,9 +223,12 @@ def score_outfit(outfit: dict, style: str) -> dict | None:
     cached = _cached(cache_key, style)
     if cached is not None:
         return cached
-    content: list[dict] = [
-        {"type": "text", "text": OUTFIT_PROMPT.format(style=style)}
-    ]
+    content: list[dict] = []
+    prompt = OUTFIT_PROMPT.format(style=style)
+    context = style_context(style)
+    if context:
+        prompt = f"{prompt} {context}"
+    content.append({"type": "text", "text": prompt})
     for url in urls:
         try:
             content.append(

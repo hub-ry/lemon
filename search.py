@@ -167,8 +167,12 @@ def _close_browser(browser) -> None:
         pass
 
 
-def _scrape_with_browser(browser, query: str) -> list[dict]:
-    """Scrape up to NUM_LISTINGS unique listings across expanded queries."""
+def _scrape_with_browser(browser, query: str, expand: bool = True) -> list[dict]:
+    """Scrape up to NUM_LISTINGS unique listings across expanded queries.
+
+    Precise queries like brand names can pass expand=False to skip the
+    expansion loop and scrape a single search page.
+    """
     listings: list[dict] = []
     seen_urls: set[str] = set()
     page = browser.new_page(
@@ -176,7 +180,7 @@ def _scrape_with_browser(browser, query: str) -> list[dict]:
         viewport={"width": 1440, "height": 900},
     )
     try:
-        for extra in QUERY_EXPANSIONS:
+        for extra in (QUERY_EXPANSIONS if expand else [""]):
             if extra and extra in query.lower():
                 continue
             expanded = " ".join(part for part in (query, extra) if part)
@@ -230,19 +234,19 @@ def _merge_listings(base: list[dict], extra: list[dict]) -> list[dict]:
     return merged
 
 
-def _scrape_query(browser, query: str) -> list[dict]:
+def _scrape_query(browser, query: str, expand: bool = True) -> list[dict]:
     """Scrape one query, broadening it once when results are too thin."""
-    listings = _scrape_with_browser(browser, query)
+    listings = _scrape_with_browser(browser, query, expand)
     if len(listings) < SPECIFIC_QUERY_MIN:
         broader = " ".join(query.split()[:-1])
         if broader:
             listings = _merge_listings(
-                listings, _scrape_with_browser(browser, broader)
+                listings, _scrape_with_browser(browser, broader, expand)
             )
     return listings
 
 
-def scrape_once(query: str) -> list[dict]:
+def scrape_once(query: str, expand: bool = True) -> list[dict]:
     """Scrape with the cached browser, self-healing on Playwright errors.
 
     A dead cached browser is closed, wiped via st.cache_resource.clear(),
@@ -250,19 +254,22 @@ def scrape_once(query: str) -> list[dict]:
     """
     with _BROWSER_LOCK:
         try:
-            return _scrape_query(get_healthy_browser(), query)
+            return _scrape_query(get_healthy_browser(), query, expand)
         except PlaywrightError:
             # Close the dead instance, wipe every cached Playwright
             # resource, and retry once with a brand new browser.
             _close_browser(get_healthy_browser())
             st.cache_resource.clear()
-            return _scrape_query(get_healthy_browser(), query)
+            return _scrape_query(get_healthy_browser(), query, expand)
 
 
 @st.cache_data(ttl=3600)
-def search_listings(query: str, sort_by_score: bool = True) -> list[dict]:
+def search_listings(
+    query: str, sort_by_score: bool = True, expand: bool = True
+) -> list[dict]:
     """Scrape listings for a query. With `sort_by_score` (default), score
     and rank by profile terms; otherwise keep Depop's relevance order.
+    `expand` controls the query-expansion loop for precise searches.
 
     Results are cached per query for 1 hour, so repeated outfit searches
     reuse the last scrape instead of launching Playwright again.
@@ -273,7 +280,7 @@ def search_listings(query: str, sort_by_score: bool = True) -> list[dict]:
         taste_words = generate_taste_profile()
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            listings = scrape_once(query)
+            listings = scrape_once(query, expand)
         except Exception as exc:
             if attempt == MAX_ATTEMPTS:
                 raise RuntimeError(f"Failed after {MAX_ATTEMPTS} attempts: {exc}") from exc
