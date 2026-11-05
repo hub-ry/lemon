@@ -277,6 +277,7 @@ def _filter_wrong_gender(items: list[dict], gender: str) -> list[dict]:
 DENY_BRANDS = (
     "shein", "cider", "romwe", "boohoo", "fashion nova",
     "prettylittlething", "zaful", "temu", "aliexpress", "zara",
+    "express",
 )
 _DENY_RE = re.compile(r"\b(" + "|".join(DENY_BRANDS) + r")\b", re.IGNORECASE)
 
