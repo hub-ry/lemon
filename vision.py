@@ -47,6 +47,12 @@ _client_model = None
 # repeat downloads during outfit judging.
 _DATA_URL_CACHE: dict[str, str] = {}
 
+# Circuit breaker: after a few empty replies in a row the API is in a
+# degraded mood; stop calling and ride Depop's order until the cooldown.
+_CONSECUTIVE_EMPTY = 0
+_COOLDOWN_UNTIL = 0.0
+_COOLDOWN_SECONDS = 90
+
 
 def _get_client():
     """One shared OpenAI client: XAI first, then DeepSeek. None if no key."""
@@ -135,9 +141,14 @@ def _parse_score(raw: str) -> dict | None:
 
 
 def _ask_vision(content: list[dict]) -> dict | None:
-    """One vision call, retrying empty or truncated replies once."""
+    """One vision call, retrying empty or truncated replies once. Opens a
+    circuit breaker after repeated empty replies: the provider is
+    degraded, so stop calling and keep Depop's order for a while."""
+    global _CONSECUTIVE_EMPTY, _COOLDOWN_UNTIL
     client, model = _get_client()
     if client is None:
+        return None
+    if time.monotonic() < _COOLDOWN_UNTIL:
         return None
     raw = ""
     for attempt in range(3):
@@ -151,8 +162,18 @@ def _ask_vision(content: list[dict]) -> dict | None:
         if raw.strip():
             parsed = _parse_score(raw)
             if parsed is not None:
+                _CONSECUTIVE_EMPTY = 0
                 return parsed
-        time.sleep(2.0)  # the API serves empty replies under load; retry
+        else:
+            _CONSECUTIVE_EMPTY += 1
+            if _CONSECUTIVE_EMPTY >= 3:
+                _COOLDOWN_UNTIL = time.monotonic() + _COOLDOWN_SECONDS
+                print(
+                    "vision API degraded (empty replies); "
+                    f"using Depop's order for {_COOLDOWN_SECONDS}s"
+                )
+                return None
+        time.sleep(2.0)  # empty or truncated replies deserve another try
     print(f"vision parse failed after retries: {raw[:120]!r}")
     return None
 
