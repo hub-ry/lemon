@@ -1,0 +1,353 @@
+"""Assemble a three-piece outfit by picking the best-scoring listing from
+each of three dynamically built Depop searches."""
+
+import json
+import random
+
+from search import search_listings
+
+# Outfit slot -> garment word used in the search query.
+GARMENTS = {
+    "top": "top",
+    "bottom": "jeans",
+    "shoes": "shoes",
+}
+
+# Tier-2 fallback: the category with a generic vintage keyword.
+VINTAGE_FALLBACKS = {
+    "top": "vintage blazer",
+    "jeans": "vintage trousers",
+    "shoes": "vintage oxfords",
+}
+
+# Garment words used to route Pinterest keywords into outfit slots.
+GARMENT_WORDS = {
+    "top": ("top", "shirt", "tee", "blazer", "jacket", "sweater", "knit",
+            "vest", "coat", "scarf", "hoodie", "cardigan", "sleeve", "mesh",
+            "layer", "turtleneck", "polo", "fleece", "shell", "crewneck"),
+    "bottom": ("jeans", "pants", "trousers", "skirt", "shorts", "cargo"),
+    "shoes": ("shoes", "boots", "sneakers", "heels", "loafers", "slippers",
+              "sandals", "trainers"),
+}
+
+# Garment word -> outfit slot, for tagging items from _slot_pool.
+GARMENT_TO_SLOT = {garment: slot for slot, garment in GARMENTS.items()}
+
+
+def _tag_items(items: list[dict], query: str, slot: str) -> list[dict]:
+    """Record the query that produced each item, so rules can rely on
+    provenance instead of titles."""
+    for item in items:
+        item["query"] = query
+        item["slot"] = slot
+    return items
+
+
+# Fallback queries per style. Every style carries at least two base-layer
+# tops plus outerwear, a bottom, and shoes; queries are routed to slots by
+# their garment words.
+STYLE_MAP = {
+    "Gorpcore": [
+        "graphic tee",
+        "long sleeve mesh base layer",
+        "gorpcore fleece jacket",
+        "hiking cargo pants",
+        "trail sneakers",
+    ],
+    "Office Siren": [
+        "fitted turtleneck",
+        "silky camisole top",
+        "office siren blazer",
+        "office siren pencil skirt",
+        "kitten heels",
+    ],
+    "Dark Academia": [
+        "white button up shirt",
+        "knit sweater vest",
+        "dark academia blazer",
+        "dark academia trousers",
+        "dark academia loafers",
+    ],
+    "Y2K": [
+        "y2k baby tee",
+        "y2k graphic tee",
+        "y2k puffer jacket",
+        "y2k low rise jeans",
+        "y2k sneakers",
+    ],
+    "Vintage": [
+        "vintage graphic tee",
+        "vintage flannel shirt",
+        "vintage denim jacket",
+        "vintage levi 501 jeans",
+        "vintage leather boots",
+    ],
+    "Streetwear": [
+        "streetwear graphic tee",
+        "streetwear long sleeve shirt",
+        "streetwear puffer jacket",
+        "baggy cargo pants",
+        "streetwear sneakers",
+    ],
+    "Minimalist": [
+        "minimalist plain t-shirt",
+        "minimalist long sleeve shirt",
+        "minimalist wool overcoat",
+        "straight leg trousers",
+        "minimal white sneakers",
+    ],
+    "Grunge": [
+        "band graphic tee",
+        "grunge flannel shirt",
+        "grunge denim jacket",
+        "grunge ripped jeans",
+        "combat boots",
+    ],
+    "Preppy": [
+        "striped long sleeve shirt",
+        "preppy polo shirt",
+        "preppy cable knit sweater",
+        "preppy chino trousers",
+        "loafers",
+    ],
+}
+
+GENDER_TERMS = {
+    "Men": "men's",
+    "Women": "women's",
+    "Unisex": "",
+}
+
+# Used when no styles are given, e.g. the CLI.
+DEFAULT_STYLES = ["Vintage", "Y2K", "Grunge"]
+
+
+def build_query(style: str, garment: str, gender: str) -> str:
+    """Combine one style, a gender term, and a garment into a search query."""
+    parts = [style.lower()]
+    gender_term = GENDER_TERMS.get(gender, "")
+    if gender_term:
+        parts.append(gender_term)
+    parts.append(garment)
+    return " ".join(parts)
+
+
+def pick_best(items: list[dict]) -> dict:
+    """Highest-scoring item; ties keep the first in scrape order."""
+    return max(items, key=lambda item: item["score"])
+
+
+# Styling rules for pairing items into outfits.
+PATTERN_WORDS = ("stripe", "plaid", "floral")
+SOLID_WORDS = ("black", "white", "denim", "beige")
+COHESION_STYLES = {
+    "dark academia": ("dark", "academia"),
+}
+
+
+def _has_word(title: str, words: tuple[str, ...]) -> bool:
+    lowered = title.lower()
+    return any(word in lowered for word in words)
+
+
+def rules_ok(top: dict, bottom: dict, shoes: dict, styles: list[str]) -> bool:
+    """Apply color harmony and style cohesion rules to one combination."""
+    # A loud top needs a solid bottom; two loud patterns clash.
+    if _has_word(top["title"], PATTERN_WORDS) and not _has_word(
+        bottom["title"], SOLID_WORDS
+    ):
+        return False
+    # Some styles require every piece to carry the style's words. Provenance
+    # (the query that fetched the item) counts alongside the title, so items
+    # from a "dark academia blazer" search qualify even if their titles do
+    # not mention the style.
+    picked = {style.lower() for style in styles}
+    for style, words in COHESION_STYLES.items():
+        if any(style in pick for pick in picked):
+            for item in (top, bottom, shoes):
+                source = " ".join((item.get("query", ""), item["title"])).lower()
+                if not _has_word(source, words):
+                    return False
+    return True
+
+
+def build_styled_outfits(
+    pool: dict,
+    styles: list[str],
+    seen_urls: set[str],
+    count: int,
+    max_attempts: int = 400,
+) -> list[dict]:
+    """Up to `count` rule-compliant outfits, sampled without repeats.
+
+    Picks one random item per slot (top, bottom, shoes), keeps the
+    combination only if `rules_ok` passes, and never reuses a shown item.
+    """
+    slots = ("top", "bottom", "shoes")
+    unseen = {
+        slot: [item for item in pool[slot] if item["url"] not in seen_urls]
+        for slot in slots
+    }
+    outfits = []
+    attempts = 0
+    while len(outfits) < count and attempts < max_attempts:
+        attempts += 1
+        if any(not unseen[slot] for slot in slots):
+            break
+        picks = {slot: random.choice(unseen[slot]) for slot in slots}
+        if not rules_ok(picks["top"], picks["bottom"], picks["shoes"], styles):
+            continue
+        outfits.append({"outfit": picks})
+        for slot in slots:
+            unseen[slot].remove(picks[slot])
+            seen_urls.add(picks[slot]["url"])
+    return outfits
+
+
+def _merge_pools(base: list[dict], extra: list[dict]) -> list[dict]:
+    """Append `extra` items not already in `base`, keeping base order."""
+    seen = {item["url"] for item in base}
+    merged = list(base)
+    for item in extra:
+        if item["url"] not in seen:
+            seen.add(item["url"])
+            merged.append(item)
+    return merged
+
+
+def _pad_slot(
+    pool: list[dict],
+    garment: str,
+    gender: str,
+    label: str,
+) -> list[dict]:
+    """Guarantee at least 3 items per slot with tiered fallbacks.
+
+    Tier 2 searches the category with a generic vintage keyword; tier 3
+    searches any item in that category for the picked gender. Each
+    fallback prints a console warning naming the slot.
+    """
+    if len(pool) >= 3:
+        return pool
+
+    vintage_query = VINTAGE_FALLBACKS.get(garment)
+    if vintage_query:
+        print(
+            f"Fallback triggered for {label}: strict search too thin, "
+            f"trying '{vintage_query}'"
+        )
+        pool = _merge_pools(pool, search_listings(vintage_query))
+
+    if len(pool) < 3:
+        gender_term = GENDER_TERMS.get(gender, "")
+        any_query = " ".join(part for part in (gender_term, garment) if part)
+        print(
+            f"Fallback triggered for {label}: still thin, "
+            f"trying '{any_query}'"
+        )
+        pool = _merge_pools(pool, search_listings(any_query))
+    return pool
+
+
+def _slot_pool(style: str, garment: str, gender: str) -> list[dict]:
+    """Pool for one slot, built from the strict style+category search and
+    padded by the tiered fallbacks."""
+    query = build_query(style, garment, gender)
+    pool = _tag_items(
+        search_listings(query), query, GARMENT_TO_SLOT[garment]
+    )
+    return _pad_slot(pool, garment, gender, f"{style} {garment.capitalize()}")
+
+
+def _classify_keyword(keyword: str) -> str:
+    """Route a keyword to the slot whose garment words it contains."""
+    lowered = keyword.lower()
+    for slot, words in GARMENT_WORDS.items():
+        if any(word in lowered for word in words):
+            return slot
+    return "top"
+
+
+def outfit_candidates_from_styles(
+    gender: str = "Unisex",
+    styles: list[str] | None = None,
+) -> dict:
+    """Build slot pools from the STYLE_MAP queries of the picked styles.
+
+    Each query is routed to a slot by its garment words, so base layers
+    and outerwear both feed the top slot. Slots with no queries fall back
+    to a vintage search for that garment.
+    """
+    styles = styles or []
+    pools: dict[str, list[dict]] = {slot: [] for slot in GARMENTS}
+    for style in styles:
+        for query in STYLE_MAP.get(style, []):
+            # Route by the query's own words, never by item titles.
+            slot = _classify_keyword(query)
+            pools[slot] = _merge_pools(
+                pools[slot], _tag_items(search_listings(query), query, slot)
+            )
+    style_label = ", ".join(styles) or "Default"
+    for slot, garment in GARMENTS.items():
+        pools[slot] = _pad_slot(
+            pools[slot], garment, gender, f"{style_label} {slot.capitalize()}"
+        )
+    return pools
+
+
+def outfit_candidates_from_keywords(
+    gender: str = "Unisex",
+    keywords: list[str] | None = None,
+) -> dict:
+    """Build slot pools directly from Pinterest-style search keywords.
+
+    Each keyword becomes its own Depop query, routed to the slot matching
+    its garment words. Slots without any keyword fall back to a vintage
+    query for that garment.
+    """
+    keywords = keywords or ["vintage clothing"]
+    pools: dict[str, list[dict]] = {slot: [] for slot in GARMENTS}
+    for keyword in keywords:
+        slot = _classify_keyword(keyword)
+        pools[slot] = _merge_pools(
+            pools[slot], _tag_items(search_listings(keyword), keyword, slot)
+        )
+    for slot, garment in GARMENTS.items():
+        pools[slot] = _pad_slot(
+            pools[slot], garment, gender, f"Pinterest {slot.capitalize()}"
+        )
+    return pools
+
+
+def outfit_candidates(
+    top_n: int | None = None,
+    gender: str = "Unisex",
+    styles: list[str] | None = None,
+) -> dict:
+    """Run one search per garment slot.
+
+    Picked styles cycle across the slots, so one style styles all three
+    pieces; extra styles beyond the three slots go unused. Set top_n to
+    trim each slot's pool; by default the full pool is returned.
+    """
+    styles = styles or DEFAULT_STYLES
+    results = {
+        slot: _slot_pool(styles[i % len(styles)], garment, gender)
+        for i, (slot, garment) in enumerate(GARMENTS.items())
+    }
+    if top_n is not None:
+        results = {slot: items[:top_n] for slot, items in results.items()}
+    return results
+
+
+def main() -> None:
+    candidates = outfit_candidates(gender="Unisex", styles=DEFAULT_STYLES)
+    outfit = {
+        category: pick_best(items)
+        for category, items in candidates.items()
+    }
+    print(json.dumps({"outfit": outfit}, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

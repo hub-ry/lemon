@@ -1,0 +1,111 @@
+"""Local user profile storage backed by SQLite."""
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+DB_PATH = Path(__file__).with_name("user_profile.db")
+
+
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS user_preferences ("
+        "id INTEGER PRIMARY KEY CHECK (id = 1), "
+        "gender TEXT NOT NULL DEFAULT '', "
+        "styles TEXT NOT NULL DEFAULT '[]')"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS saved_items ("
+        "item_id TEXT PRIMARY KEY, "
+        "title TEXT NOT NULL, "
+        "price TEXT NOT NULL, "
+        "image_url TEXT, "
+        "timestamp TEXT NOT NULL DEFAULT (datetime('now')))"
+    )
+    return conn
+
+
+def save_preference(key: str, value: Any) -> None:
+    """Store one preference under a key. Values are JSON-encoded."""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO preferences (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, json.dumps(value)),
+        )
+
+
+def load_profile() -> dict:
+    """Return all stored preferences, JSON-decoded back to Python values."""
+    with _connect() as conn:
+        rows = conn.execute("SELECT key, value FROM preferences").fetchall()
+    profile = {}
+    for key, raw in rows:
+        try:
+            profile[key] = json.loads(raw)
+        except json.JSONDecodeError:
+            profile[key] = raw
+    return profile
+
+
+def save_user_preferences(gender: str, styles_list: list[str]) -> None:
+    """Upsert the single user_preferences row. Styles are JSON-encoded."""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO user_preferences (id, gender, styles) VALUES (1, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET gender = excluded.gender, "
+            "styles = excluded.styles",
+            (gender, json.dumps(styles_list)),
+        )
+
+
+def load_user_preferences() -> dict:
+    """Return {"gender": str, "styles": list[str]}, with defaults when unset."""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT gender, styles FROM user_preferences WHERE id = 1"
+        ).fetchone()
+    if row is None:
+        return {"gender": "", "styles": []}
+    try:
+        styles = json.loads(row[1])
+    except json.JSONDecodeError:
+        styles = []
+    return {"gender": row[0], "styles": styles}
+
+
+def save_item(item: dict) -> None:
+    """Insert one saved listing, keyed by its URL. Re-saving updates it."""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO saved_items (item_id, title, price, image_url, timestamp) "
+            "VALUES (?, ?, ?, ?, datetime('now')) "
+            "ON CONFLICT(item_id) DO UPDATE SET title = excluded.title, "
+            "price = excluded.price, image_url = excluded.image_url, "
+            "timestamp = datetime('now')",
+            (item["url"], item["title"], item["price"], item.get("image_url")),
+        )
+
+
+def load_saved_items() -> list[dict]:
+    """Return all saved listings, newest first."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT item_id, title, price, image_url, timestamp "
+            "FROM saved_items ORDER BY timestamp DESC"
+        ).fetchall()
+    return [
+        {
+            "url": item_id,
+            "title": title,
+            "price": price,
+            "image_url": image_url,
+            "timestamp": timestamp,
+        }
+        for item_id, title, price, image_url, timestamp in rows
+    ]
