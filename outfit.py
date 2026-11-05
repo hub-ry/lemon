@@ -3,6 +3,7 @@ each of three dynamically built Depop searches."""
 
 import json
 import random
+import re
 
 from search import search_listings
 
@@ -252,6 +253,21 @@ def _interleave(pools: list[list[dict]]) -> list[dict]:
     return merged
 
 
+# Word-boundary patterns so "women" never matches "men" in "women's".
+GENDER_EXCLUSIONS = {"Men": r"\bwomen", "Women": r"\bmen"}
+
+
+def _filter_wrong_gender(items: list[dict], gender: str) -> list[dict]:
+    """Drop listings whose title says the other gender."""
+    pattern = GENDER_EXCLUSIONS.get(gender)
+    if not pattern:
+        return items
+    return [
+        item for item in items
+        if not re.search(pattern, item["title"].lower())
+    ]
+
+
 def _pad_slot(
     pool: list[dict],
     garment: str,
@@ -267,18 +283,21 @@ def _pad_slot(
     if len(pool) >= 3:
         return pool
 
+    gender_term = GENDER_TERMS.get(gender, "")
     vintage_query = VINTAGE_FALLBACKS.get(garment)
     if vintage_query:
         print(
             f"Fallback triggered for {label}: strict search too thin, "
             f"trying '{vintage_query}'"
         )
+        fallback_query = " ".join(
+            part for part in (gender_term, vintage_query) if part
+        )
         pool = _merge_pools(
-            pool, search_listings(vintage_query, sort_by_score=False)
+            pool, search_listings(fallback_query, sort_by_score=False)
         )
 
     if len(pool) < 3:
-        gender_term = GENDER_TERMS.get(gender, "")
         any_query = " ".join(part for part in (gender_term, garment) if part)
         print(
             f"Fallback triggered for {label}: still thin, "
@@ -319,16 +338,26 @@ def outfit_candidates_from_styles(
     """
     styles = styles or []
     grouped: dict[str, list[list[dict]]] = {slot: [] for slot in GARMENTS}
+    gender_term = GENDER_TERMS.get(gender, "")
     for style in styles:
         for query in STYLE_MAP.get(style, []):
             # Route by the query's own words, never by item titles.
             slot = _classify_keyword(query)
+            full_query = " ".join(
+                part for part in (gender_term, query) if part
+            )
             grouped[slot].append(
                 _tag_items(
-                    search_listings(query, sort_by_score=False), query, slot
+                    search_listings(full_query, sort_by_score=False),
+                    full_query,
+                    slot,
                 )
             )
     pools = {slot: _interleave(groups) for slot, groups in grouped.items()}
+    pools = {
+        slot: _filter_wrong_gender(items, gender)
+        for slot, items in pools.items()
+    }
     style_label = ", ".join(styles) or "Default"
     for slot, garment in GARMENTS.items():
         pools[slot] = _pad_slot(
