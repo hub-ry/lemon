@@ -140,7 +140,7 @@ def _ask_vision(content: list[dict]) -> dict | None:
     if client is None:
         return None
     raw = ""
-    for attempt in range(2):
+    for attempt in range(3):
         response = client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": content}],
@@ -152,7 +152,7 @@ def _ask_vision(content: list[dict]) -> dict | None:
             parsed = _parse_score(raw)
             if parsed is not None:
                 return parsed
-        time.sleep(1.0)  # empty or truncated replies deserve a second try
+        time.sleep(2.0)  # the API serves empty replies under load; retry
     print(f"vision parse failed after retries: {raw[:120]!r}")
     return None
 
