@@ -1,0 +1,201 @@
+"""Vision scoring for style fit, backed by DeepSeek Flash and a SQLite cache."""
+
+import base64
+import json
+import os
+import re
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import requests
+from openai import OpenAI
+
+from search import USER_AGENTS
+
+CACHE_PATH = Path(__file__).with_name("vision_cache.db")
+DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
+DEFAULT_XAI_MODEL = "grok-4.7"
+
+# Braces are doubled so SCORE_PROMPT.format(style=...) survives.
+SCORE_PROMPT = (
+    "You are an expert fashion stylist. Score how well this clothing item "
+    "fits the fashion style '{style}'. Consider silhouette, fabric, color "
+    "palette, and details. Reply with JSON only: "
+    '{{"score": <integer 0-10>, "reason": "<up to 5 words>"}}'
+)
+
+# Assembly only samples this many items from the pool head, so scoring
+# beyond it has no effect on the next generate.
+VISION_WINDOW = 8
+
+_client = None
+_client_model = None
+
+
+def _get_client():
+    """One shared OpenAI client: XAI first, then DeepSeek. None if no key."""
+    global _client, _client_model
+    if _client is not None:
+        return _client, _client_model
+    xai_key = os.environ.get("XAI_API_KEY")
+    deepseek_key = os.environ.get("DEEPSEEK_API_KEY")
+    if xai_key:
+        _client = OpenAI(api_key=xai_key, base_url="https://api.x.ai/v1")
+        _client_model = os.environ.get("XAI_VISION_MODEL", DEFAULT_XAI_MODEL)
+    elif deepseek_key:
+        _client = OpenAI(api_key=deepseek_key, base_url="https://api.deepseek.com")
+        _client_model = os.environ.get("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL)
+    else:
+        return None, None
+    return _client, _client_model
+
+
+def _connect_cache() -> sqlite3.Connection:
+    conn = sqlite3.connect(CACHE_PATH)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS vision_scores ("
+        "url TEXT NOT NULL, style TEXT NOT NULL, "
+        "score INTEGER NOT NULL, reason TEXT NOT NULL, "
+        "PRIMARY KEY (url, style))"
+    )
+    return conn
+
+
+def _cached(url: str, style: str) -> dict | None:
+    with _connect_cache() as conn:
+        row = conn.execute(
+            "SELECT score, reason FROM vision_scores WHERE url = ? AND style = ?",
+            (url, style),
+        ).fetchone()
+    if row is None:
+        return None
+    return {"score": row[0], "reason": row[1]}
+
+
+def _store(url: str, style: str, score: int, reason: str) -> None:
+    with _connect_cache() as conn:
+        conn.execute(
+            "INSERT INTO vision_scores (url, style, score, reason) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(url, style) DO UPDATE SET score = excluded.score, "
+            "reason = excluded.reason",
+            (url, style, score, reason),
+        )
+
+
+def _image_data_url(url: str) -> str:
+    """Download and inline the image; API servers cannot always reach CDNs."""
+    response = requests.get(
+        url, timeout=60, headers={"User-Agent": USER_AGENTS[0]}
+    )
+    response.raise_for_status()
+    mime = response.headers.get("Content-Type", "image/jpeg").split(";")[0]
+    encoded = base64.b64encode(response.content).decode()
+    return f"data:{mime};base64,{encoded}"
+
+
+def _parse_score(raw: str) -> dict | None:
+    """Pull {score, reason} out of a model reply; None when unparseable."""
+    match = re.search(r"\{.*\}", raw, re.DOTALL)
+    if match:
+        try:
+            parsed = json.loads(match.group(0))
+            score = int(parsed.get("score", -1))
+            if 0 <= score <= 10:
+                return {"score": score, "reason": str(parsed.get("reason", ""))[:60]}
+        except (json.JSONDecodeError, ValueError, TypeError):
+            pass
+    # Fallback: a labeled score in prose, like "Score: 7".
+    score_match = re.search(r"score\s*[:=]\s*(\d{1,2})", raw, re.IGNORECASE)
+    if score_match:
+        score = int(score_match.group(1))
+        if 0 <= score <= 10:
+            return {"score": score, "reason": raw.strip()[:60]}
+    print(f"vision parse failed: {raw[:120]!r}")
+    return None
+
+
+def score_item_for_style(image_url: str, style: str) -> dict | None:
+    """Vision score for one item, cached by (url, style). None on failure."""
+    if not image_url:
+        return None
+    cached = _cached(image_url, style)
+    if cached is not None:
+        return cached
+    client, model = _get_client()
+    if client is None:
+        return None
+    try:
+        data_url = _image_data_url(image_url)
+    except requests.RequestException:
+        return None
+    parsed = None
+    for attempt in range(2):
+        response = client.chat.completions.create(
+            model=model,
+            messages=[{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": SCORE_PROMPT.format(style=style)},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            }],
+            max_tokens=300,
+            timeout=120,
+        )
+        raw = response.choices[0].message.content or ""
+        if raw.strip():
+            parsed = _parse_score(raw)
+            if parsed is not None:
+                break
+        time.sleep(1.0)  # empty or truncated replies deserve a second try
+    if parsed is not None:
+        _store(image_url, style, parsed["score"], parsed["reason"])
+    return parsed
+
+
+def rerank_pool(items: list[dict]) -> list[dict]:
+    """Vision-rank a pool head; Depop's order breaks ties. If the vision
+    API is missing or fails, the pool passes through unchanged."""
+    if not items:
+        return items
+    client, _model = _get_client()
+    if client is None:
+        print("No vision API key found; skipping vision rerank.")
+        return items
+
+    head, tail = items[:VISION_WINDOW], items[VISION_WINDOW:]
+    scored: list[tuple[int, dict]] = []
+    unscored: list[dict] = []
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        futures = [
+            (
+                item,
+                executor.submit(
+                    score_item_for_style,
+                    item.get("image_url"),
+                    item.get("style") or "Default",
+                ),
+            )
+            for item in head
+        ]
+        for item, future in futures:
+            try:
+                result = future.result()
+            except Exception as exc:
+                print(
+                    f"vision call failed for {item.get('title', '')[:40]!r}: "
+                    f"{type(exc).__name__}"
+                )
+                result = None
+            if result is None:
+                unscored.append(item)
+            else:
+                item["vision_score"] = result["score"]
+                item["vision_reason"] = result["reason"]
+                scored.append((result["score"], item))
+    # Python sort is stable, so equal scores keep Depop's order.
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in scored] + unscored + tail

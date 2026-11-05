@@ -6,6 +6,7 @@ import random
 import re
 
 from search import search_listings
+from vision import rerank_pool
 
 # Outfit slot -> garment word used in the search query.
 GARMENTS = {
@@ -35,12 +36,16 @@ GARMENT_WORDS = {
 GARMENT_TO_SLOT = {garment: slot for slot, garment in GARMENTS.items()}
 
 
-def _tag_items(items: list[dict], query: str, slot: str) -> list[dict]:
+def _tag_items(
+    items: list[dict], query: str, slot: str, style: str | None = None
+) -> list[dict]:
     """Record the query that produced each item, so rules can rely on
     provenance instead of titles."""
     for item in items:
         item["query"] = query
         item["slot"] = slot
+        if style:
+            item["style"] = style
     return items
 
 
@@ -351,6 +356,7 @@ def outfit_candidates_from_styles(
                     search_listings(full_query, sort_by_score=False),
                     full_query,
                     slot,
+                    style,
                 )
             )
     pools = {slot: _interleave(groups) for slot, groups in grouped.items()}
@@ -363,6 +369,12 @@ def outfit_candidates_from_styles(
         pools[slot] = _pad_slot(
             pools[slot], garment, gender, f"{style_label} {slot.capitalize()}"
         )
+    for slot, items in pools.items():
+        for item in items:
+            # Fallback items carry no provenance tag; score them against
+            # the whole style selection.
+            item.setdefault("style", style_label)
+        pools[slot] = rerank_pool(items)
     return pools
 
 
