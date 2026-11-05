@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import random
 import re
 import sqlite3
 import time
@@ -26,9 +27,11 @@ SCORE_PROMPT = (
     '{{"score": <integer 0-10>, "reason": "<up to 5 words>"}}'
 )
 
-# Assembly only samples this many items from the pool head, so scoring
-# beyond it has no effect on the next generate.
+# Assembly only samples this many items from the pool head, so the head
+# gets full coverage. A random deep sample of the rest lets vision promote
+# sleepers that text search buried.
 VISION_WINDOW = 8
+DISCOVERY_SAMPLE = 10
 
 _client = None
 _client_model = None
@@ -157,8 +160,9 @@ def score_item_for_style(image_url: str, style: str) -> dict | None:
 
 
 def rerank_pool(items: list[dict]) -> list[dict]:
-    """Vision-rank a pool head; Depop's order breaks ties. If the vision
-    API is missing or fails, the pool passes through unchanged."""
+    """Vision-rank a pool: head plus random deep draws. Depop's order
+    breaks ties. If the vision API is missing or fails, the pool passes
+    through unchanged."""
     if not items:
         return items
     client, _model = _get_client()
@@ -166,22 +170,32 @@ def rerank_pool(items: list[dict]) -> list[dict]:
         print("No vision API key found; skipping vision rerank.")
         return items
 
-    head, tail = items[:VISION_WINDOW], items[VISION_WINDOW:]
+    count = len(items)
+    if count <= VISION_WINDOW:
+        candidate_indexes = list(range(count))
+    else:
+        deep = random.sample(
+            range(VISION_WINDOW, count),
+            min(DISCOVERY_SAMPLE, count - VISION_WINDOW),
+        )
+        candidate_indexes = list(range(VISION_WINDOW)) + deep
+
     scored: list[tuple[int, dict]] = []
     unscored: list[dict] = []
     with ThreadPoolExecutor(max_workers=3) as executor:
         futures = [
             (
-                item,
+                index,
                 executor.submit(
                     score_item_for_style,
-                    item.get("image_url"),
-                    item.get("style") or "Default",
+                    items[index].get("image_url"),
+                    items[index].get("style") or "Default",
                 ),
             )
-            for item in head
+            for index in candidate_indexes
         ]
-        for item, future in futures:
+        for index, future in futures:
+            item = items[index]
             try:
                 result = future.result()
             except Exception as exc:
@@ -198,4 +212,7 @@ def rerank_pool(items: list[dict]) -> list[dict]:
                 scored.append((result["score"], item))
     # Python sort is stable, so equal scores keep Depop's order.
     scored.sort(key=lambda pair: pair[0], reverse=True)
+
+    seen = {id(item) for _, item in scored} | {id(item) for item in unscored}
+    tail = [item for item in items if id(item) not in seen]
     return [item for _, item in scored] + unscored + tail

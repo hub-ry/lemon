@@ -273,6 +273,22 @@ def _filter_wrong_gender(items: list[dict], gender: str) -> list[dict]:
     ]
 
 
+# Brands the product refuses to show. Curated taste table - edit freely.
+DENY_BRANDS = (
+    "shein", "cider", "romwe", "boohoo", "fashion nova",
+    "prettylittlething", "zaful", "temu", "aliexpress", "zara",
+)
+_DENY_RE = re.compile(r"\b(" + "|".join(DENY_BRANDS) + r")\b", re.IGNORECASE)
+
+
+def _filter_denied(items: list[dict]) -> list[dict]:
+    """Drop fast-fashion brands from the pool."""
+    kept = [item for item in items if not _DENY_RE.search(item["title"])]
+    if len(kept) != len(items):
+        print(f"deny-list removed {len(items) - len(kept)} items")
+    return kept
+
+
 def _pad_slot(
     pool: list[dict],
     garment: str,
@@ -364,6 +380,7 @@ def outfit_candidates_from_styles(
         slot: _filter_wrong_gender(items, gender)
         for slot, items in pools.items()
     }
+    pools = {slot: _filter_denied(items) for slot, items in pools.items()}
     style_label = ", ".join(styles) or "Default"
     for slot, garment in GARMENTS.items():
         pools[slot] = _pad_slot(
@@ -399,6 +416,7 @@ def outfit_candidates_from_keywords(
         pools[slot] = _pad_slot(
             pools[slot], garment, gender, f"Pinterest {slot.capitalize()}"
         )
+    pools = {slot: _filter_denied(items) for slot, items in pools.items()}
     return pools
 
 
