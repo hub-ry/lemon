@@ -2,7 +2,6 @@
 
 import base64
 import json
-import os
 import random
 import re
 import sqlite3
@@ -11,14 +10,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
-from openai import OpenAI
 
+from llm import get_vision_client
 from search import USER_AGENTS
 from style_data import style_context
 
 CACHE_PATH = Path(__file__).with_name("vision_cache.db")
-DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
-DEFAULT_XAI_MODEL = "grok-4.7"
 
 # Braces are doubled so SCORE_PROMPT.format(style=...) survives.
 SCORE_PROMPT = (
@@ -63,20 +60,10 @@ _COOLDOWN_SECONDS = 90
 
 
 def _get_client():
-    """One shared OpenAI client: XAI first, then DeepSeek. None if no key."""
+    """One shared vision client: DeepSeek first, then XAI. None if no key."""
     global _client, _client_model
-    if _client is not None:
-        return _client, _client_model
-    xai_key = os.environ.get("XAI_API_KEY")
-    deepseek_key = os.environ.get("DEEPSEEK_API_KEY")
-    if xai_key:
-        _client = OpenAI(api_key=xai_key, base_url="https://api.x.ai/v1")
-        _client_model = os.environ.get("XAI_VISION_MODEL", DEFAULT_XAI_MODEL)
-    elif deepseek_key:
-        _client = OpenAI(api_key=deepseek_key, base_url="https://api.deepseek.com")
-        _client_model = os.environ.get("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL)
-    else:
-        return None, None
+    if _client is None:
+        _client, _client_model = get_vision_client()
     return _client, _client_model
 
 

@@ -2,14 +2,14 @@
 
 import base64
 import json
-import os
 import random
 import re
 import sys
 
 import requests
 from bs4 import BeautifulSoup
-from openai import OpenAI
+
+from llm import get_vision_client
 
 # Reuse the stealth-configured persistent browser from the scraper.
 from search import _BROWSER_LOCK, USER_AGENTS, get_healthy_browser
@@ -25,9 +25,6 @@ ANALYSIS_PROMPT = (
     'leg vintage jeans") rather than aesthetics or colors. Do not use the '
     'word "Pinterest", "photo", or "style". Return a JSON list of 3 strings.'
 )
-
-DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
-DEFAULT_XAI_MODEL = "grok-4.7"
 
 
 def get_board_image_urls(board_url: str, limit: int = 5) -> list[str]:
@@ -91,15 +88,8 @@ def analyze_board_images(image_urls: list[str]) -> list[str]:
         for url in image_urls
     ]
 
-    xai_key = os.environ.get("XAI_API_KEY")
-    deepseek_key = os.environ.get("DEEPSEEK_API_KEY")
-    if xai_key:
-        client = OpenAI(api_key=xai_key, base_url="https://api.x.ai/v1")
-        model = os.environ.get("XAI_VISION_MODEL", DEFAULT_XAI_MODEL)
-    elif deepseek_key:
-        client = OpenAI(api_key=deepseek_key, base_url="https://api.deepseek.com")
-        model = os.environ.get("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL)
-    else:
+    client, model = get_vision_client()
+    if client is None:
         raise RuntimeError(
             "No vision API key found. Set DEEPSEEK_API_KEY or XAI_API_KEY."
         )
