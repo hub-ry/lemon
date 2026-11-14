@@ -472,18 +472,22 @@ def _worn_score(keep: np.ndarray, rgb: np.ndarray) -> float:
 
 
 WORN_DELTA_E = 18.0
-SHOES_TALL = 1.1
+SHOES_TALL = 1.6
 QUALITY_LIMITS = {"worn": WORN_DELTA_E, "ragged": 1.85, "skin": 0.02, "holes": 0.08, "cropped": 0.5}
 QUALITY_MIN_AREA = 0.04
 
 
-def quality_problems(score: dict | None) -> list[str]:
+def quality_problems(score: dict | None, kind: str = "garment") -> list[str]:
     """Names of the checks a cutout fails; empty means it is fine."""
     if not score:
         return []
     bad = [k for k, limit in QUALITY_LIMITS.items() if score.get(k, 0) > limit]
     if score.get("area", 1) < QUALITY_MIN_AREA:
         bad.append("empty")
+    if kind != "shoes" and "skin" in bad:
+        # Red, tan and brown fabric reads as skin too often to act on by
+        # itself; a model is caught by "worn", "cropped" or "ragged".
+        bad.remove("skin")
     return bad
 
 

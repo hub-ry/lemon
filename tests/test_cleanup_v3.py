@@ -118,10 +118,15 @@ class QualityScoreTest(unittest.TestCase):
         rgb[40:280, 50:190] = BEIGE
         keep = np.zeros((300, 240), dtype=bool)
         keep[40:280, 50:190] = True
-        self.assertNotIn("skin", cutout.quality_problems(cutout.score_mask(keep, rgb)))
+        self.assertEqual(cutout.score_mask(keep, rgb)["skin"], 0)
         rgb[40:280, 50:190] = NAVY
         rgb[230:280, 60:100] = SKIN                # bare ankle under the hem
-        self.assertIn("skin", cutout.quality_problems(cutout.score_mask(keep, rgb)))
+        score = cutout.score_mask(keep, rgb)
+        self.assertGreater(score["skin"], 0.02)
+        # Skin alone is too noisy to regenerate a garment over; on shoes
+        # (a hand left in the shot) it counts.
+        self.assertNotIn("skin", cutout.quality_problems(score, "bottoms"))
+        self.assertIn("skin", cutout.quality_problems(score, "shoes"))
 
     def test_trousers_worn_by_a_model_are_flagged(self):
         rgb = np.full((400, 200, 3), (240, 240, 240), dtype=np.uint8)
@@ -139,10 +144,10 @@ class QualityScoreTest(unittest.TestCase):
         keep[340:390, 60:240] = True
         rgb[340:390, 60:240] = (20, 20, 20)        # just a pair of shoes
         self.assertNotIn("worn", cutout.quality_problems(cutout.score_mask(keep, rgb, "shoes")))
-        keep[40:340, 100:200] = True
-        rgb[40:340, 100:200] = (60, 60, 70)        # trousers and jumper
-        rgb[40:100, 120:180] = SKIN                # face
-        self.assertIn("worn", cutout.quality_problems(cutout.score_mask(keep, rgb, "shoes")))
+        keep[20:340, 100:200] = True
+        rgb[20:340, 100:200] = (60, 60, 70)        # trousers and jumper
+        rgb[20:80, 120:180] = SKIN                 # face
+        self.assertIn("worn", cutout.quality_problems(cutout.score_mask(keep, rgb, "shoes"), "shoes"))
 
     def test_score_is_saved_beside_the_cutout(self):
         with tempfile.TemporaryDirectory() as tmp:

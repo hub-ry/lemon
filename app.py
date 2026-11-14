@@ -237,7 +237,7 @@ def ai_cleaned_slots(outfit: dict) -> tuple[str, ...]:
             continue
         kind = _cutout_kind(slot)
         if cache_path(url, kind=kind).exists():
-            problems = quality_problems(cached_score(url, kind=kind))
+            problems = quality_problems(cached_score(url, kind=kind), kind)
         else:
             # Background removal failed outright (nothing worth keeping),
             # so the card is showing the raw listing photo.
