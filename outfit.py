@@ -327,16 +327,22 @@ def build_styled_outfits(
     kept: list[dict] = []
     attempts = 0
     for formula in formulas_for(styles):
-        if len(kept) >= count or attempts >= max_attempts:
+        if len(kept) >= count:
             break
         lists: dict[str, list[dict]] = {}
         for slot, spec in (formula.get("slots") or {}).items():
             source = "top" if slot == "layer" else slot
             lists[slot] = _ranked_matches(pool.get(source, []), slot, spec, used)
+        formula_tries = 0
         for pieces in _iter_formula_combos(formula, lists):
-            attempts += 1
-            if len(kept) >= count or attempts >= max_attempts:
+            if len(kept) >= count:
                 break
+            formula_tries += 1
+            attempts += 1
+            if formula_tries > 80:
+                break
+            if any(item.get("url") in used for item in pieces.values()):
+                continue
             key = _combo_hash(pieces)
             if key in tried:
                 continue

@@ -126,6 +126,47 @@ class PickerTest(unittest.TestCase):
         self.assertEqual(outfits[0]["formula"], "sw-tee")
 
 
+    def test_kept_pieces_are_not_reused_across_outfits(self):
+        pool = {
+            "top": [
+                piece("Navy merino jumper", "top", url="https://www.depop.com/products/jumper-a/"),
+                piece("Grey merino jumper", "top", url="https://www.depop.com/products/jumper-b/"),
+            ],
+            "bottom": [
+                piece("Charcoal trousers", "bottom", url="https://www.depop.com/products/pants-a/"),
+                piece("Navy trousers", "bottom", url="https://www.depop.com/products/pants-b/"),
+            ],
+            "shoes": [
+                piece("Brown loafers", "shoes", url="https://www.depop.com/products/loafers-a/"),
+                piece("Black loafers", "shoes", url="https://www.depop.com/products/loafers-b/"),
+            ],
+        }
+        outfits = build_styled_outfits(pool, ["Dark Academia"], set(), 2)
+        self.assertEqual(len(outfits), 2)
+        urls = [item["url"] for outfit in outfits for item in outfit["outfit"].values()]
+        self.assertEqual(len(urls), len(set(urls)))
+
+    def test_a_failing_first_formula_does_not_block_later_ones(self):
+        # Many blazers/shirts that fail can_layer or filters should not
+        # burn the attempt budget before da-knit can fill.
+        tops = [piece(f"Navy wool blazer {i}", "top",
+                      url=f"https://www.depop.com/products/blazer-{i}/")
+                for i in range(8)]
+        shirts = [piece("Men's vintage brown retro boho indie shirt", "top",
+                        url=f"https://www.depop.com/products/boho-{i}/")
+                  for i in range(8)]
+        pool = {
+            "top": tops + shirts + [piece("Navy merino jumper", "top",
+                                          url="https://www.depop.com/products/jumper-ok/")],
+            "bottom": [piece("Charcoal trousers", "bottom")],
+            "shoes": [piece("Brown loafers", "shoes")],
+        }
+        outfits = build_styled_outfits(pool, ["Dark Academia"], set(), 1)
+        self.assertEqual(len(outfits), 1)
+        self.assertEqual(outfits[0]["formula"], "da-knit")
+        self.assertIn("jumper", outfits[0]["outfit"]["top"]["title"].lower())
+
+
 class IngestTest(unittest.TestCase):
     def test_generated_outfits_land_in_the_gallery(self):
         import tempfile
