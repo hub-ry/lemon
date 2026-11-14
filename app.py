@@ -5,6 +5,16 @@ import html
 import streamlit as st
 
 from closet import build_closet
+from cutout import cache_path, get_cutouts
+from fitcard import (
+    LINE_Y,
+    assign_layers,
+    compose,
+    label_parts,
+    to_data_uri,
+    to_png_uri,
+    total_price,
+)
 from outfit import (
     build_styled_outfits,
     outfit_candidates_from_keywords,
@@ -46,26 +56,6 @@ CARD_CSS = """
   transition: transform 0.35s ease;
 }
 .depop-card:hover img { transform: scale(1.06); }
-.depop-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(17, 17, 17, 0.55);
-  opacity: 0;
-  transition: opacity 0.25s ease;
-}
-.depop-card:hover .depop-overlay { opacity: 1; }
-.depop-price {
-  color: #fff;
-  font-weight: 600;
-  font-size: 1.05rem;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(4px);
-}
 .depop-cat {
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -98,36 +88,285 @@ CARD_CSS = """
   font-size: 0.85rem;
   margin: -4px 0 10px;
 }
+.fit-frame {
+  position: relative;
+  aspect-ratio: 9 / 16;
+  background: #fff;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(128, 132, 149, 0.18);
+}
+.fit-frame img { width: 100%; height: 100%; display: block; }
+.fit-zone { position: absolute; inset: 0; pointer-events: none; }
+.fit-veil {
+  position: absolute; inset: 0; z-index: 1;
+  background: #fff; opacity: 0; transition: opacity 0.35s ease;
+}
+.fit-line {
+  position: absolute; left: 2%; right: 2%; height: 3.2%; z-index: 2;
+  border-bottom: 1.5px solid #3a3a3a;
+  border-radius: 0 0 50% 50% / 0 0 100% 100%;
+  opacity: 0; transition: opacity 0.3s ease 0.15s;
+}
+.fit-piece {
+  position: absolute; display: block; pointer-events: auto;
+  left: var(--x); top: var(--y); width: var(--w); height: var(--h);
+  transform-origin: 50% 0;
+  transition: left 0.6s cubic-bezier(.2,.8,.2,1), top 0.6s cubic-bezier(.2,.8,.2,1),
+    width 0.6s cubic-bezier(.2,.8,.2,1), height 0.6s cubic-bezier(.2,.8,.2,1);
+}
+.fit-piece img { width: 100%; height: 100%; display: block; }
+.fit-pin {
+  position: absolute; top: -9px; width: 5px; height: 17px; z-index: 6;
+  background: linear-gradient(#d9b48a, #b8875a); border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.12);
+  opacity: 0; transition: opacity 0.25s ease;
+}
+.fit-zone:hover .fit-veil { opacity: 0.94; pointer-events: auto; }
+.fit-zone:hover .fit-line { opacity: 1; }
+.fit-zone:hover .fit-piece {
+  left: var(--hx); top: var(--hy); width: var(--hw); height: var(--hh);
+  animation: fit-sway 2.6s ease-in-out var(--d) infinite;
+}
+.fit-zone:hover .fit-pin { opacity: 1; transition-delay: 0.45s; }
+@keyframes fit-sway {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(1.8deg); }
+  75% { transform: rotate(-1.8deg); }
+}
+.fit-hot { position: absolute; display: block; border-radius: 8px; }
+.fit-hot:hover { background: rgba(17, 17, 17, 0.04); }
+.fit-head, .fit-brand, .fit-meta, .fit-slot {
+  font-family: "Arial Narrow", "Helvetica Neue Condensed", "Roboto Condensed",
+    "Oswald", "Avenir Next Condensed", sans-serif;
+  font-stretch: condensed;
+  text-transform: uppercase;
+}
+.fit-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-weight: 800;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+  margin: 2px 0 12px;
+}
+.fit-total {
+  background: #111;
+  color: #fff;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.95rem;
+}
+.fit-label { margin: 6px 0 2px; }
+.fit-label a { text-decoration: none; color: inherit; }
+.fit-slot {
+  color: #808495;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+.fit-brand {
+  display: inline-block;
+  background: #111;
+  color: #fff;
+  font-weight: 800;
+  font-size: 0.92rem;
+  letter-spacing: 0.03em;
+  padding: 2px 8px;
+  border-radius: 4px;
+  margin: 2px 0 3px;
+}
+.fit-meta { font-weight: 700; font-size: 0.88rem; letter-spacing: 0.03em; }
+.fit-meta s { color: #9aa0ad; font-weight: 600; margin-left: 4px; }
+.fit-dot { color: #c3c6cf; margin: 0 5px; }
+.fit-title {
+  color: #808495;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 </style>
 """
 
 
 def item_card(category: str, item: dict, show_category: bool = True) -> str:
-    """HTML card with a hover price overlay; clicking opens the listing."""
+    """HTML card: photo, then title and one brand/size/price line.
+    Clicking opens the listing."""
     title = html.escape(item.get("title") or category)
-    price = html.escape(item.get("price") or "")
     image = html.escape(item.get("image_url") or "", quote=True)
     url = html.escape(item.get("url") or "#", quote=True)
     label = (
         f'<p class="depop-cat">{html.escape(category.capitalize())}</p>'
         if show_category and category else ""
     )
-    overlay = (
-        f'<div class="depop-overlay">'
-        f'<span class="depop-price">{price}</span></div>'
-        if price else ""
+    parts = label_parts(item)
+    meta = [html.escape(parts[key]) for key in ("brand", "size") if parts[key]]
+    if parts["price"]:
+        price = html.escape(parts["price"])
+        if parts["original_price"]:
+            price += f" <s>{html.escape(parts['original_price'])}</s>"
+        meta.append(price)
+    cost = (
+        f'<p class="depop-cost">{" · ".join(meta)}</p>' if meta else ""
     )
-    cost = f'<p class="depop-cost">{price}</p>' if price else ""
     return (
         f"{label}"
         f'<a class="depop-link" href="{url}" target="_blank" rel="noopener">'
         f'<div class="depop-card">'
         f'<img src="{image}" alt="{title}" loading="lazy" />'
-        f"{overlay}"
         f"</div></a>"
         f'<p class="depop-title">{title}</p>'
         f"{cost}"
     )
+
+SLOT_NAMES = {
+    "top": "Top", "layer": "Layer", "bottom": "Bottoms", "shoes": "Shoes",
+}
+
+
+@st.cache_data(show_spinner=False, max_entries=200)
+def fit_card_image(
+    pieces: tuple[tuple[str, str], ...],
+) -> tuple[str, dict, list[dict]]:
+    """For ((slot, image_url), ...): data URI of the composed flat lay,
+    each piece's hotspot box, and the layered stack (top under layer) as
+    PNG data URIs with their flat-lay and clothesline boxes. Cutouts come
+    from the disk cache."""
+    cutouts = get_cutouts([url for _, url in pieces])
+    card, placed, stack = compose(
+        {slot: cutouts.get(url) for slot, url in pieces}
+    )
+    stack_out = [
+        {"slot": p["slot"], "uri": to_png_uri(p["image"]),
+         "rect": p["rect"], "hang": p["hang"]}
+        for p in stack
+    ]
+    return to_data_uri(card), placed, stack_out
+
+
+def _box_vars(prefix: str, box) -> str:
+    x0, y0, x1, y1 = box
+    return (
+        f"--{prefix}x:{x0 * 100:.2f}%;--{prefix}y:{y0 * 100:.2f}%;"
+        f"--{prefix}w:{(x1 - x0) * 100:.2f}%;--{prefix}h:{(y1 - y0) * 100:.2f}%;"
+    )
+
+
+def prepare_cutouts(outfits: list[dict]) -> None:
+    """Cut out every uncached photo in the feed in one concurrent batch."""
+    urls = [
+        item.get("image_url")
+        for outfit in outfits
+        for item in outfit["outfit"].values()
+        if item.get("image_url")
+    ]
+    missing = [url for url in urls if not cache_path(url).exists()]
+    if missing:
+        with st.spinner(f"Cutting out {len(missing)} pieces..."):
+            get_cutouts(missing)
+
+
+def fit_frame_html(outfit: dict) -> str:
+    """The flat-lay image with a clickable hotspot over each piece. A
+    top + layer stack is drawn as separate cutouts over the image; hovering
+    it hangs each garment on a clothesline until the mouse leaves."""
+    pieces = tuple(
+        (slot, item.get("image_url") or "")
+        for slot, item in outfit["outfit"].items()
+    )
+    uri, placed, stack = fit_card_image(pieces)
+    stacked = {piece["slot"] for piece in stack}
+    hotspots = []
+    for slot, (x0, y0, x1, y1) in placed.items():
+        if slot in stacked:
+            continue
+        item = outfit["outfit"][slot]
+        url = html.escape(item.get("url") or "#", quote=True)
+        title = html.escape(item.get("title") or slot, quote=True)
+        hotspots.append(
+            f'<a class="fit-hot" href="{url}" target="_blank" rel="noopener" '
+            f'title="{title}" style="left:{x0 * 100:.2f}%;top:{y0 * 100:.2f}%;'
+            f'width:{(x1 - x0) * 100:.2f}%;height:{(y1 - y0) * 100:.2f}%"></a>'
+        )
+    zone = ""
+    if stack:
+        line = LINE_Y * 100
+        hung = []
+        for order, piece in enumerate(stack):
+            item = outfit["outfit"][piece["slot"]]
+            url = html.escape(item.get("url") or "#", quote=True)
+            title = html.escape(item.get("title") or piece["slot"], quote=True)
+            hung.append(
+                f'<a class="fit-piece fit-{piece["slot"]}" href="{url}" '
+                f'target="_blank" rel="noopener" title="{title}" style="'
+                f'{_box_vars("", piece["rect"])}{_box_vars("h", piece["hang"])}'
+                f'--d:{0.55 + order * 0.35:.2f}s;z-index:{3 + order}">'
+                f'<img src="{piece["uri"]}" alt="{title}" />'
+                f'<i class="fit-pin" style="left:22%"></i>'
+                f'<i class="fit-pin" style="right:22%"></i></a>'
+            )
+        zone = (
+            '<div class="fit-zone"><div class="fit-veil"></div>'
+            f'<div class="fit-line" style="top:{line - 2.4:.2f}%"></div>'
+            f'{"".join(hung)}</div>'
+        )
+    return (
+        f'<div class="fit-frame"><img class="fit-base" src="{uri}" '
+        f'alt="Outfit flat lay" />{"".join(hotspots)}{zone}</div>'
+    )
+
+
+def piece_label_html(slot: str, item: dict) -> str:
+    """Bold condensed label: slot, brand chip, size and price, title."""
+    parts = label_parts(item)
+    url = html.escape(item.get("url") or "#", quote=True)
+    brand = html.escape(parts["brand"] or "?")
+    meta = []
+    if parts["size"]:
+        meta.append(f"Size {html.escape(parts['size'])}")
+    if parts["price"]:
+        price = html.escape(parts["price"])
+        if parts["original_price"]:
+            price += f"<s>{html.escape(parts['original_price'])}</s>"
+        meta.append(price)
+    meta_html = '<span class="fit-dot">·</span>'.join(meta)
+    title = html.escape(item.get("title") or "")
+    return (
+        f'<div class="fit-label"><a href="{url}" target="_blank" rel="noopener">'
+        f'<div class="fit-slot">{html.escape(SLOT_NAMES.get(slot, slot))}</div>'
+        f'<div class="fit-brand">{brand}</div>'
+        f'<div class="fit-meta">{meta_html}</div>'
+        f'<div class="fit-title">{title}</div></a></div>'
+    )
+
+
+def render_fit_card(index: int, outfit: dict) -> None:
+    items = list(outfit["outfit"].values())
+    total = total_price(items)
+    with st.container(border=True):
+        image_col, info_col = st.columns([1.05, 1], gap="medium")
+        with image_col:
+            st.html(fit_frame_html(outfit))
+        with info_col:
+            total_html = (
+                f'<span class="fit-total">{html.escape(total)}</span>'
+                if total else ""
+            )
+            st.html(
+                f'<div class="fit-head"><span>Fit {index + 1:02d}</span>'
+                f"{total_html}</div>"
+            )
+            for category, item in outfit["outfit"].items():
+                st.html(piece_label_html(category, item))
+                if st.button(
+                    "❤️ Save",
+                    key=f"save_{index}_{category}",
+                    width="content",
+                ):
+                    save_item(item)
+                    st.toast("Item Saved!")
 
 
 def _seed_panel(seed: dict) -> None:
@@ -428,24 +667,22 @@ def render_outfits() -> None:
                 st.rerun()
             else:
                 st.session_state["exhausted"] = False
+                # Pair each top with a real outer layer (or an inner top
+                # under a jacket) from the same pool for layered fit cards.
+                assign_layers(
+                    outfits,
+                    st.session_state["pool"].get("top", []),
+                    st.session_state["seen_urls"],
+                )
                 st.session_state["outfits"] = outfits
 
     outfits = st.session_state.get("outfits")
     if outfits:
         st.subheader("Your outfits")
-        with st.container(height=800):
+        prepare_cutouts(outfits)
+        with st.container(height=900):
             for index, outfit in enumerate(outfits):
-                row = st.columns(3)
-                for column, (category, item) in zip(row, outfit["outfit"].items()):
-                    with column:
-                        st.html(item_card(category, item))
-                        if st.button(
-                            "❤️ Save",
-                            key=f"save_{index}_{category}",
-                            width="stretch",
-                        ):
-                            save_item(item)
-                            st.toast("Item Saved!")
+                render_fit_card(index, outfit)
 
     if st.session_state.get("exhausted"):
         st.info("You've seen all available outfits for this search.")
