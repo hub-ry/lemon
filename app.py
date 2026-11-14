@@ -4,6 +4,13 @@ import html
 
 import streamlit as st
 
+from aigen import (
+    AIGenError,
+    cached_result,
+    generate_flatlay,
+    has_api_key,
+    ordered_pieces,
+)
 from closet import build_closet
 from cutout import cache_path, get_cutouts
 from fitcard import (
@@ -37,6 +44,7 @@ STYLE_OPTIONS = [
     "Streetwear", "Minimalist", "Grunge", "Preppy",
 ]
 FEED_OUTFITS = 10
+AI_BATCH = 4
 
 CARD_CSS = """
 <style>
@@ -688,6 +696,79 @@ def render_outfits() -> None:
         st.info("You've seen all available outfits for this search.")
 
 
+def render_fits_tab() -> None:
+    """Test batch: Grok Imagine renders the first few generator outfits
+    as kts.fitz-style flat lays, using the real listing photos as
+    references. Renders are cached on disk, keyed by listing URLs."""
+    st.subheader("Fits · AI flat-lay previews")
+    st.caption(
+        "Test batch. Grok Imagine re-draws the first outfits from the "
+        "Outfit generator as one clean flat lay, using the real Depop "
+        "photos as references. Shop the real listings below each image."
+    )
+    outfits = (st.session_state.get("outfits") or [])[:AI_BATCH]
+    if not outfits:
+        st.info("Generate outfits in the Outfit generator tab first.")
+        return
+    batch = [ordered_pieces(outfit["outfit"]) for outfit in outfits]
+    key_ok = has_api_key()
+    if not key_ok:
+        st.warning(
+            "XAI_API_KEY isn't set in the repo .env, so new previews can't "
+            "be generated. Cached previews still show."
+        )
+    missing = [i for i, pieces in enumerate(batch) if cached_result(pieces) is None]
+    if st.button(
+        f"Generate {len(missing)} AI preview(s)",
+        disabled=not key_ok or not missing,
+        type="primary",
+    ):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def run(index):
+            try:
+                return index, generate_flatlay(batch[index]), None
+            except AIGenError as exc:
+                return index, None, str(exc)
+
+        with st.spinner("Rendering flat lays with Grok Imagine..."):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for index, _, error in pool.map(run, missing):
+                    if error:
+                        st.error(f"Fit {index + 1:02d}: {error}")
+
+    for start in range(0, len(batch), 2):
+        row = st.columns(2, gap="large")
+        for column, index in zip(row, range(start, start + 2)):
+            if index >= len(batch):
+                continue
+            pieces = batch[index]
+            result = cached_result(pieces)
+            with column:
+                total = total_price([item for _, item in pieces])
+                st.html(
+                    f'<div class="fit-head"><span>Fit {index + 1:02d}</span>'
+                    + (f'<span class="fit-total">{html.escape(total)}</span>'
+                       if total else "")
+                    + "</div>"
+                )
+                if result:
+                    st.image(result["path"], width="stretch")
+                    cost = result.get("cost_usd")
+                    note = "AI-generated preview"
+                    if cost is not None:
+                        note += f" · ${cost:.3f}"
+                    st.caption(note)
+                else:
+                    st.html(
+                        '<div class="fit-frame" style="display:flex;'
+                        'align-items:center;justify-content:center;'
+                        'color:#9aa0ad">Not generated yet</div>'
+                    )
+                for slot, item in pieces:
+                    st.html(piece_label_html(slot, item))
+
+
 def main() -> None:
     st.set_page_config(page_title="Depop Closet", page_icon="🧥")
     st.title("Depop Closet")
@@ -697,11 +778,15 @@ def main() -> None:
     )
     st.html(CARD_CSS)
 
-    closet_tab, generator_tab = st.tabs(["Closet", "Outfit generator"])
+    closet_tab, generator_tab, fits_tab = st.tabs(
+        ["Closet", "Outfit generator", "Fits"]
+    )
     with closet_tab:
         render_closet_tab()
     with generator_tab:
         render_outfits()
+    with fits_tab:
+        render_fits_tab()
 
 
 if __name__ == "__main__":
