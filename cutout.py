@@ -447,10 +447,10 @@ def score_mask(keep: np.ndarray, rgb: np.ndarray | None, kind: str = "garment") 
 
 SKIN_APART_DELTA_E = 15.0
 def _worn_score(keep: np.ndarray, rgb: np.ndarray) -> float:
-    """For bottoms: how differently coloured the top and bottom bands of
-    the piece are from its middle. A model photo keeps the shirt above
-    and the shoes below the trousers, so both bands differ; a flat lay's
-    waistband and hems match the legs. Returns the smaller difference."""
+    """For bottoms: how differently coloured the top band of the piece is
+    from its middle. A model photo keeps the shirt above the trousers; a
+    flat lay's waistband matches the legs. (Shoes below the hem are too
+    common in flat lays, from dark hems and shadows, to use.)"""
     rows = np.nonzero(keep.any(axis=1))[0]
     y0, y1 = rows[0], rows[-1] + 1
     span = y1 - y0
@@ -462,13 +462,13 @@ def _worn_score(keep: np.ndarray, rgb: np.ndarray) -> float:
         values = lab[keep & region]
         return np.median(values, axis=0) if len(values) else None
 
-    top, middle, bottom = band(0.0, 0.15), band(0.35, 0.75), band(0.9, 1.0)
-    if top is None or middle is None or bottom is None:
+    top, middle = band(0.0, 0.15), band(0.35, 0.75)
+    if top is None or middle is None:
         return 0.0
-    return float(min(np.linalg.norm(top - middle), np.linalg.norm(bottom - middle)))
+    return float(np.linalg.norm(top - middle))
 
 
-WORN_DELTA_E = 18.0
+WORN_DELTA_E = 30.0
 SHOES_TALL = 1.6
 QUALITY_LIMITS = {"worn": WORN_DELTA_E, "ragged": 1.85, "skin": 0.02, "holes": 0.08, "cropped": 0.5}
 QUALITY_MIN_AREA = 0.04
