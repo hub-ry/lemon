@@ -11,7 +11,7 @@ from search import last_batch_stats, search_listings, search_listings_many, simi
 from style_data import formulas_for, style_brands
 from slots import classify_keyword, classify_slot, garment_kind
 from layers import can_layer, assign_layers
-from principles import outfit_features, passes, price_warning
+from principles import folded_level, outfit_features, passes, price_warning
 from sizing import outfit_size_penalty, size_penalty, slot_fit
 from vision import (
     VISION_OUTFIT_BUDGET,
@@ -266,6 +266,16 @@ def _ranked_matches(pool: list[dict], slot: str, spec: dict, used: set[str]) -> 
         if not _item_fits_spec(item, slot, spec):
             continue
         penalty = size_penalty(item, slot) or 0
+        if slot == "bottom":
+            try:
+                from cutout import FOLDED_EXCLUDE, FOLDED_SOFT
+            except Exception:
+                FOLDED_EXCLUDE, FOLDED_SOFT = 0.75, 0.45
+            folded = folded_level(item)
+            if folded >= FOLDED_EXCLUDE:
+                continue
+            if folded >= FOLDED_SOFT:
+                penalty += 1
         vision = -int(item.get("vision_score") or 0)
         scored.append((penalty, vision, item))
     scored.sort(key=lambda row: (row[0], row[1]))

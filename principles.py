@@ -1,8 +1,28 @@
 """A handful of stylist principles used as drop-only filters.
 
-These catch clear misses only: two bold patterns, a strong warm/cool
-clash, a formality spread of 3+ levels (or a much dressier outer layer),
-and a broken silhouette. Borderline fits are left for Ryan to vote on.
+These catch clear misses only. The original five: two bold patterns,
+pattern-scale clash, a strong warm/cool clash, a formality spread, and a
+broken silhouette. Plus four named rules encoded from Ryan's Gallery
+votes and comments (2026-11-14):
+
+- statement: at most one statement piece; if one exists, the rest must
+  be solid and quiet. "Too many patterns going on, if something like
+  the pants has such an interesting color plus pattern, the rest of the
+  fit should be more boring."
+- tailoring: a blazer/suit coat/sport coat/tailored coat must be layered
+  over a long-sleeve dress shirt (button-up, oxford, poplin; not
+  boho/indie/tee/polo); never shown alone. "I don't like to see folded
+  pants, then the suit coat has nothing under it, i expect to basically
+  only see a long sleeve dress shirt."
+- sandwiching: shoes must not match the top/outer's dominant color when
+  the bottoms differ. "Avoid sandwiching, when the shoes match the top
+  of your outfit, it is an outdated style trend."
+- sheer_pants: no sheer/thin white or cream lightweight pants.
+  "sheer white pants like this are not a style and will never be."
+
+Folded-pant photos are also dropped (or deprioritized) via the cutout
+quality score; that is the other half of the tailoring comment.
+Borderline fits are left for Ryan to vote on.
 Navy + brown and forest + burgundy are harmonious earth palettes.
 """
 
@@ -10,7 +30,7 @@ from __future__ import annotations
 
 import re
 
-from slots import garment_kind, listing_text
+from slots import garment_kind, listing_signals, listing_text
 from layers import classify
 
 # --- patterns --------------------------------------------------------------
@@ -31,7 +51,7 @@ def _title(item: dict) -> str:
 
 
 def bold_patterns(item: dict) -> list[str]:
-    text = _title(item)
+    text = listing_signals(item).lower()
     found = []
     for pat in BOLD_PATTERNS:
         if re.search(pat, text):
@@ -210,7 +230,337 @@ def price_warning(pieces: dict, size_status: dict | None = None) -> str:
 
 # --- feature snapshot (stored with votes; no learner yet) -----------------
 
+
+# --- Ryan's Gallery feedback (named drop-only rules) ----------------------
+
+# Quiet / neutral colors that can sit next to one statement piece.
+QUIET_COLORS = (
+    "black", "white", "ivory", "ecru", "grey", "gray", "charcoal", "silver",
+    "slate", "stone", "navy", "brown", "tan", "camel", "beige", "khaki",
+    "cream", "sand", "oatmeal", "olive", "forest", "burgundy", "oxblood",
+    "cognac", "chocolate", "maroon",
+)
+LOUD_COLOR_RE = re.compile(
+    r"\b(reds?|oranges?|yellows?|golds?|mustard|coral|fuchsia|pinks?|"
+    r"lime|neons?|purples?|violets?|teals?|turquoise|"
+    r"multi[- ]colou?rs?|rainbow)\b",
+    re.I,
+)
+STATEMENT_STYLE = re.compile(
+    r"\b(boho|embroidered|sequin|metallic|neon|colorblock|"
+    r"colourblock|tie[- ]dye|hawaiian|aloha)\b",
+    re.I,
+)
+TAILORED_RE = re.compile(
+    r"\bblazer\b|sport ?coat|suit ?coat|suit ?jacket|tailored jacket|"
+    r"tailored jackets|tailored coat|\bdinner jacket\b|\btuxedo\b|"
+    r"(?<!rain)(?<!duffle)(?<!duffel)(?<!trench)(?<!pea)(?<!over)"
+    r"(?<!top)(?<!car)(?<!lab)(?<!track)(?<!coach)\bcoats?\b",
+    re.I,
+)
+CASUAL_COAT_RE = re.compile(
+    r"puffer|parka|anorak|raincoat|rain coat|duffle|duffel|trench|"
+    r"peacoat|pea coat|overcoat|topcoat|top coat|car coat|hoodie|"
+    r"windbreaker|bomber|varsity|fleece|gilet",
+    re.I,
+)
+NOT_DRESS_SHIRT_RE = re.compile(
+    r"\b(boho|indie|tee|tees|t-shirt|tshirt|polo|polos)\b",
+    re.I,
+)
+DRESS_SHIRT_RE = re.compile(
+    r"dress shirt|oxford cloth|oxford shirt|button[- ]?down|button[- ]?up|poplin",
+    re.I,
+)
+SHEER_COLOR_RE = re.compile(
+    r"\b(white|off[- ]white|cream|ivory|ecru)\b",
+    re.I,
+)
+SHEER_FABRIC_RE = re.compile(
+    r"\b(linen|sheer|lightweight|light[- ]weight|thin|gauze|see[- ]through|"
+    r"semi[- ]sheer)\b",
+    re.I,
+)
+FLANNEL_PATTERN_RE = re.compile(r"\b(flannel|plaid|tartan|check(?:er)?ed|checks?)\b", re.I)
+
+DISPLAY_SLOT = {
+    "Top": "top", "Bottoms": "bottom", "Shoes": "shoes", "Layer": "layer",
+    "top": "top", "bottom": "bottom", "shoes": "shoes", "layer": "layer",
+}
+
+
+def pieces_from_items(items: list[dict] | None) -> dict:
+    """Rebuild a pieces dict from gallery/viewer item records."""
+    pieces = {}
+    for item in items or []:
+        slot = DISPLAY_SLOT.get(item.get("slot") or "", item.get("slot") or "")
+        if slot:
+            pieces[slot] = item
+    return pieces
+
+
+def _signals(item: dict) -> str:
+    return listing_signals(item).lower()
+
+
+def _look(item: dict, slot: str) -> dict | None:
+    try:
+        from cutout import item_cutout_look
+        return item_cutout_look(item, slot)
+    except Exception:
+        return None
+
+
+def is_statement_piece(item: dict, slot: str = "") -> bool:
+    """Bold/unusual color and/or a visible pattern.
+
+    Ryan, on the tartan Brooks Brothers trousers under a bland-looking
+    rest-of-fit that actually wasn't: "Too many patterns going on, if
+    something like the pants has such an interesting color plus pattern,
+    the rest of the fit should be more boring."
+
+    Color and 'boho' cues come from the title only (URL slugs include
+    seller names like pink4il0s and words like 'tailored'). Pattern
+    words may also come from the listing URL slug (tartan, flannel).
+    """
+    title = _title(item)
+    signals = _signals(item)
+    if bold_patterns(item) or FLANNEL_PATTERN_RE.search(signals):
+        return True
+    # 'indie' is a ubiquitous Depop tag (even on loafers); boho/embroidery
+    # on a top or layer is a real statement cue.
+    if slot in {"top", "layer", ""} and STATEMENT_STYLE.search(title):
+        return True
+    if slot == "shoes":
+        return False
+    if LOUD_COLOR_RE.search(title):
+        return True
+    return False
+
+
+def is_quiet_solid(item: dict, slot: str = "") -> bool:
+    """Solid (no bold pattern) and a quiet/neutral color."""
+    return not is_statement_piece(item, slot)
+
+
+def statement_clash(pieces: dict) -> str | None:
+    """At most one statement piece; every other piece must be quiet and solid."""
+    flags = {slot: is_statement_piece(item, slot) for slot, item in pieces.items()}
+    statements = [slot for slot, flag in flags.items() if flag]
+    if len(statements) >= 2:
+        return f"too many statement pieces: {statements}"
+    if len(statements) == 1:
+        noisy = [
+            slot for slot, item in pieces.items()
+            if slot != statements[0] and not is_quiet_solid(item, slot)
+        ]
+        if noisy:
+            return f"statement {statements[0]} needs quieter {noisy}"
+    return None
+
+
+def is_tailored_coat(item: dict) -> bool:
+    text = _signals(item)
+    if CASUAL_COAT_RE.search(text) and not re.search(
+        r"blazer|sport ?coat|suit ?coat|suit ?jacket|tailored", text
+    ):
+        return False
+    kind = classify(item) or garment_kind(item)
+    if kind == "blazer":
+        return True
+    return bool(TAILORED_RE.search(text))
+
+
+def is_long_sleeve_dress_shirt(item: dict) -> bool:
+    """Button-up / oxford / poplin dress shirt; not boho, indie, tee, or polo."""
+    text = _signals(item)
+    if NOT_DRESS_SHIRT_RE.search(text):
+        return False
+    kind = classify(item) or garment_kind(item)
+    if kind == "dress_shirt":
+        return True
+    return bool(DRESS_SHIRT_RE.search(text))
+
+
+def tailoring_clash(pieces: dict) -> str | None:
+    """A tailored coat must sit over a long-sleeve dress shirt, never alone.
+
+    Ryan: "the suit coat has nothing under it, i expect to basically
+    only see a long sleeve dress shirt."
+    """
+    coat_slot = None
+    coat = None
+    for slot, item in pieces.items():
+        if slot in {"layer", "top"} and is_tailored_coat(item):
+            # Prefer the outer piece when both could match.
+            if coat_slot != "layer":
+                coat_slot, coat = slot, item
+    if coat is None:
+        return None
+    if coat_slot == "top" and "layer" not in pieces:
+        return "tailored coat shown alone"
+    inner = pieces.get("top") if coat_slot == "layer" else None
+    if inner is None or not is_long_sleeve_dress_shirt(inner):
+        return "tailored coat without a long-sleeve dress shirt"
+    return None
+
+
+def rgb_family(rgb: list[int] | tuple[int, ...] | None) -> str | None:
+    if not rgb:
+        return None
+    r, g, b = (int(rgb[0]), int(rgb[1]), int(rgb[2]))
+    mx, mn = max(r, g, b), min(r, g, b)
+    sat = mx - mn
+    if mx <= 45 or (mx <= 60 and sat <= 18):
+        return "black"
+    if mn >= 200 and sat <= 35:
+        return "white"
+    if sat <= 22:
+        if mx < 90:
+            return "black"
+        if mn >= 160:
+            return "white"
+        return "grey"
+    if b >= r + 12 and b >= g - 5:
+        return "navy" if mx <= 130 else "blue"
+    if g >= r + 10 and g >= b:
+        return "green"
+    if r >= g + 15 and r >= b + 15:
+        if g >= 70 and b <= g:
+            return "brown" if mx < 160 else "tan"
+        return "red" if (mx > 100 and g < 60) else "burgundy"
+    if r > 80 and g > 50 and b < r - 10 and abs(r - g) < 40:
+        return "brown" if mx < 140 else "tan"
+    if r > 150 and g > 140 and b < 130:
+        return "cream"
+    return "other"
+
+
+TITLE_COLOR_FAMILIES = {
+    "black": ("black",),
+    "navy": ("navy",),
+    "blue": ("blue", "cobalt", "royal"),
+    "brown": ("brown", "chocolate", "cognac", "camel"),
+    "tan": ("tan", "beige", "khaki", "sand"),
+    "white": ("white", "ivory", "off-white", "off white"),
+    "cream": ("cream", "ecru", "oatmeal"),
+    "grey": ("grey", "gray", "charcoal", "slate", "silver"),
+    "green": ("green", "olive", "forest", "sage"),
+    "burgundy": ("burgundy", "oxblood", "maroon", "wine"),
+    "red": ("red", "rust"),
+}
+
+
+def title_families(item: dict) -> set[str]:
+    text = _title(item)
+    found = set()
+    for family, words in TITLE_COLOR_FAMILIES.items():
+        if any(w in text for w in words):
+            found.add(family)
+    return found
+
+
+def _piece_family(item: dict, slot: str) -> tuple[str, str] | None:
+    """('image'|'title', family) or None."""
+    look = _look(item, slot)
+    if look and look.get("dominant"):
+        family = rgb_family(look["dominant"])
+        if family:
+            return "image", family
+    families = title_families(item)
+    if not families:
+        return None
+    # Prefer a specific chromatic word over black when both appear? Keep all
+    # by returning the first stable one joined only if single; if multiple,
+    # pick a non-generic if present.
+    preferred = [f for f in ("navy", "blue", "brown", "green", "burgundy",
+                             "red", "cream", "tan", "white", "grey", "black")
+                 if f in families]
+    return "title", preferred[0] if preferred else next(iter(families))
+
+
+def sandwiching_clash(pieces: dict) -> str | None:
+    """Shoes matching the top/outer while bottoms differ.
+
+    Ryan, on the navy puffer + black pants + navy-looking (title: black)
+    trainers: "Avoid sandwiching, when the shoes match the top of your
+    outfit, it is an outdated style trend."
+    """
+    outer_slot = "layer" if "layer" in pieces else "top"
+    outer, bottom, shoes = pieces.get(outer_slot), pieces.get("bottom"), pieces.get("shoes")
+    if not (outer and bottom and shoes):
+        return None
+    top_c = _piece_family(outer, outer_slot)
+    bot_c = _piece_family(bottom, "bottom")
+    shoe_c = _piece_family(shoes, "shoes")
+    if not (top_c and bot_c and shoe_c):
+        return None
+    top_f, bot_f, shoe_f = top_c[1], bot_c[1], shoe_c[1]
+    # Navy/blue are close enough to "match" as a top-and-shoes pair.
+    def same(a, b):
+        if a == b:
+            return True
+        return {a, b} <= {"navy", "blue"}
+    if same(top_f, shoe_f) and not same(bot_f, top_f):
+        return f"shoes {shoe_f} match {outer_slot} {top_f} around {bot_f} bottoms"
+    return None
+
+
+def folded_level(item: dict) -> float:
+    """0..1 folded score from the cached pants cutout, else 0."""
+    look = _look(item, "bottom")
+    if look and look.get("folded"):
+        return float(look["folded"])
+    # Fall back to a stored quality score if the look helper missed it.
+    score = item.get("quality") or item.get("score") or {}
+    try:
+        return float(score.get("folded") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def sheer_pants_clash(pieces: dict) -> str | None:
+    """No sheer / thin white or cream lightweight pants.
+
+    Ryan, on otherwise 'very solid' flannel fit: "sheer white pants like
+    this are not a style and will never be."
+    """
+    bottom = pieces.get("bottom")
+    if not bottom:
+        return None
+    text = _signals(bottom)
+    title_hit = bool(SHEER_COLOR_RE.search(text) and SHEER_FABRIC_RE.search(text))
+    look = _look(bottom, "bottom")
+    image_hit = bool(look and look.get("sheer", 0) >= 0.7)
+    # Very light, low-texture cutout plus a pale color word is enough
+    # even without 'linen/sheer' in the title.
+    pale = bool(SHEER_COLOR_RE.search(text) or "tan" in _title(bottom))
+    if look and look.get("sheer", 0) >= 0.7 and pale:
+        image_hit = True
+    if title_hit or image_hit:
+        return "sheer or thin white/cream pants"
+    return None
+
+
+def folded_pants_clash(pieces: dict) -> str | None:
+    """Clear folded-pant photos are dropped; milder ones are deprioritized
+    in the picker. Ryan: "I don't like to see folded pants."
+    """
+    bottom = pieces.get("bottom")
+    if not bottom:
+        return None
+    try:
+        from cutout import FOLDED_EXCLUDE
+        limit = FOLDED_EXCLUDE
+    except Exception:
+        limit = 0.75
+    if folded_level(bottom) >= limit:
+        return "folded pants photo"
+    return None
+
+
 def item_features(slot: str, item: dict) -> dict:
+    look = _look(item, slot)
     return {
         "slot": slot,
         "title": item.get("title") or "",
@@ -222,12 +572,20 @@ def item_features(slot: str, item: dict) -> dict:
         "formality": formality_of(item),
         "silhouette": silhouette_of(item),
         "bold_patterns": bold_patterns(item),
+        "statement": is_statement_piece(item, slot),
+        "quiet_solid": is_quiet_solid(item, slot),
         "colors": {
             "earth": _hits(_title(item), EARTH_WORDS),
             "strong_warm": _hits(_title(item), STRONG_WARM),
             "strong_cool": _hits(_title(item), STRONG_COOL),
             "neutral": _hits(_title(item), NEUTRAL_WORDS),
+            "family": (_piece_family(item, slot) or (None, None))[1],
         },
+        "look": {
+            "folded": (look or {}).get("folded"),
+            "sheer": (look or {}).get("sheer"),
+            "dominant": (look or {}).get("dominant"),
+        } if look else {},
     }
 
 
@@ -241,6 +599,11 @@ def outfit_features(pieces: dict, *, formula: str = "", styles: list[str] | None
         "total_price": total_amount(pieces),
         "price_warning": price_warning(pieces),
         "principles": drop_reasons(pieces),
+        "statement": statement_clash(pieces),
+        "tailoring": tailoring_clash(pieces),
+        "sandwiching": sandwiching_clash(pieces),
+        "sheer_pants": sheer_pants_clash(pieces),
+        "folded_pants": folded_pants_clash(pieces),
     }
 
 
@@ -270,6 +633,16 @@ def drop_reasons(pieces: dict) -> list[str]:
         reasons.append("formality")
     if silhouette_clash(pieces):
         reasons.append("silhouette")
+    if statement_clash(pieces):
+        reasons.append("statement")
+    if tailoring_clash(pieces):
+        reasons.append("tailoring")
+    if sandwiching_clash(pieces):
+        reasons.append("sandwiching")
+    if sheer_pants_clash(pieces):
+        reasons.append("sheer_pants")
+    if folded_pants_clash(pieces):
+        reasons.append("folded_pants")
     return reasons
 
 

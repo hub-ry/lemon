@@ -437,6 +437,8 @@ def score_mask(keep: np.ndarray, rgb: np.ndarray | None, kind: str = "garment") 
             worn = 2 * WORN_DELTA_E
     hanger = hanger_score(keep, rgb) if kind == "garment" else 0.0
     on_box = box_score(keep) if kind == "shoes" else 0.0
+    cropped = round(max(float(e.mean()) for e in edges), 3)
+    folded = folded_score(keep) if kind == "bottoms" else 0.0
     return {
         "hanger": hanger,
         "box": on_box,
@@ -444,7 +446,8 @@ def score_mask(keep: np.ndarray, rgb: np.ndarray | None, kind: str = "garment") 
         "ragged": round(_perimeter(keep) / max(_perimeter(hull), 1), 3),
         "skin": round(skin, 4),
         "holes": round(float((filled & ~keep).sum() / filled.sum()), 4),
-        "cropped": round(max(float(e.mean()) for e in edges), 3),
+        "cropped": cropped,
+        "folded": folded,
         "area": round(area, 4),
     }
 
@@ -569,15 +572,136 @@ BOX_EDGE_RESID = 0.015
 SHOES_TALL = 1.6
 # hanger/box are scored and saved but not acted on until tuned on lab
 # photos: an untuned limit would queue AI cleaning for half the closet.
-QUALITY_LIMITS = {"hanger": float("inf"), "box": float("inf"), "worn": WORN_DELTA_E, "ragged": 1.85, "skin": 0.02, "holes": 0.08, "cropped": 0.5}
+# Folded pants: scored for bottoms and acted on in the picker (exclude
+# clear folds, deprioritize milder ones). AI cleanup cannot unfold pants,
+# so piece_problems strips "folded" before queueing.
+QUALITY_LIMITS = {"hanger": float("inf"), "box": float("inf"), "worn": WORN_DELTA_E, "ragged": 1.85, "skin": 0.02, "holes": 0.08, "cropped": 0.5, "folded": 0.75}
 QUALITY_MIN_AREA = 0.04
+FOLDED_EXCLUDE = 0.75
+FOLDED_SOFT = 0.45
+
+
+def folded_score(keep: np.ndarray) -> float:
+    """0..1, higher = pants look folded / too short-and-wide.
+
+    Full-length trouser photos are taller than they are wide (roughly
+    1.6+). A folded stack is a short, wide rectangle that usually sits
+    fully inside the frame. A short aspect that runs off the photo is
+    often a crop, not a fold, so it is scored more gently.
+    """
+    if keep is None or not np.any(keep):
+        return 0.0
+    rows = np.nonzero(keep.any(axis=1))[0]
+    cols = np.nonzero(keep.any(axis=0))[0]
+    if rows.size < 20 or cols.size < 20:
+        return 0.0
+    height = int(rows[-1] - rows[0] + 1)
+    width = int(cols[-1] - cols[0] + 1)
+    aspect = height / max(width, 1)
+    edges = [keep[0], keep[-1], keep[:, 0], keep[:, -1]]
+    cropped = max(float(e.mean()) for e in edges)
+    band = keep[rows[0]:rows[-1] + 1]
+    widths = band.sum(axis=1)
+    max_w = max(int(widths.max()), 1)
+    mid = widths[int(0.35 * height):int(0.65 * height)]
+    mid_frac = float(mid.mean() / max_w) if mid.size else 0.0
+    if aspect >= 1.55:
+        score = 0.0
+    elif aspect >= 1.40:
+        score = 0.2
+    elif aspect >= 1.25:
+        score = 0.5
+    elif aspect >= 1.15:
+        score = 0.7
+    else:
+        score = 1.0
+    if aspect < 1.4 and mid_frac >= 0.9:
+        score = min(1.0, score + 0.15)
+    if cropped >= 0.3 and aspect >= 1.15:
+        score = max(0.0, score - 0.4)
+    return round(float(score), 3)
+
+
+def sheer_score(keep: np.ndarray, rgb: np.ndarray | None) -> float:
+    """0..1, higher = very light, low-texture fabric (sheer cream/white)."""
+    if rgb is None or keep is None or not np.any(keep):
+        return 0.0
+    pix = rgb[keep].astype(float)
+    if len(pix) < 50:
+        return 0.0
+    light = float(pix.mean() / 255.0)
+    luma = pix.dot([0.299, 0.587, 0.114])
+    texture = float(luma.std())
+    if light < 0.55:
+        return 0.0
+    if light >= 0.62 and texture <= 14:
+        return 1.0
+    if light >= 0.62 and texture <= 18:
+        return 0.7
+    if light >= 0.70 and texture <= 22:
+        return 0.6
+    return 0.0
+
+
+def chromatic_dominant(rgb: np.ndarray, keep: np.ndarray) -> list[int] | None:
+    """A representative RGB: the most chromatic sizable cluster, else the median."""
+    if rgb is None or keep is None or not np.any(keep):
+        return None
+    pix = rgb[keep]
+    if len(pix) < 20:
+        return None
+    bins = (pix // 32).astype(int)
+    keys, counts = np.unique(bins, axis=0, return_counts=True)
+    total = int(counts.sum())
+    best = None
+    best_sat = -1
+    for key, count in zip(keys, counts):
+        if count / total < 0.08:
+            continue
+        center = (key * 32 + 16).astype(int)
+        sat = int(center.max() - center.min())
+        if sat > best_sat:
+            best_sat, best = sat, center
+    if best is not None and best_sat >= 18:
+        return [int(v) for v in best]
+    med = np.median(pix, axis=0)
+    return [int(round(v)) for v in med]
+
+
+def item_cutout_look(item: dict, slot: str) -> dict | None:
+    """folded / sheer / dominant color from a cached cutout, or None."""
+    url = item.get("image_url") or ""
+    if not url:
+        return None
+    kind = "bottoms" if slot == "bottom" else ("shoes" if slot == "shoes" else "garment")
+    path = cache_path(url, kind=kind)
+    if not path.exists():
+        return None
+    try:
+        from PIL import Image
+        arr = np.array(Image.open(path).convert("RGBA"))
+    except (OSError, ValueError):
+        return None
+    keep = arr[:, :, 3] > 40
+    if not keep.any():
+        return None
+    rgb = arr[:, :, :3]
+    return {
+        "folded": folded_score(keep) if slot == "bottom" else 0.0,
+        "sheer": sheer_score(keep, rgb) if slot == "bottom" else 0.0,
+        "dominant": chromatic_dominant(rgb, keep),
+    }
 
 
 def quality_problems(score: dict | None, kind: str = "garment") -> list[str]:
     """Names of the checks a cutout fails; empty means it is fine."""
     if not score:
         return []
-    bad = [k for k, limit in QUALITY_LIMITS.items() if score.get(k, 0) > limit]
+    limits = dict(QUALITY_LIMITS)
+    if kind != "bottoms":
+        # Folded only applies to pants; other kinds should not fail it.
+        limits = {k: v for k, v in limits.items() if k != "folded"}
+    bad = [k for k, limit in limits.items() if score.get(k, 0) > limit]
     if score.get("area", 1) < QUALITY_MIN_AREA:
         bad.append("empty")
     if kind != "shoes" and "skin" in bad:

@@ -73,6 +73,19 @@ def listing_text(item: dict) -> str:
     return " ".join(p for p in parts if p)
 
 
+def listing_slug(item: dict) -> str:
+    """Words from the listing URL path, never the search query string."""
+    url = item.get("url") or ""
+    path = url.split("?", 1)[0]
+    # Depop slugs often carry words the title dropped (tartan, puffer, flannel).
+    return re.sub(r"[/_-]+", " ", path).strip()
+
+
+def listing_signals(item: dict) -> str:
+    """Title, category, brand, and listing-URL slug — never the search query."""
+    return " ".join(p for p in (listing_text(item), listing_slug(item)) if p)
+
+
 def classify_slot(item: dict | str) -> str | None:
     """Return top, bottom, shoes, or accessory; None when unknown."""
     if isinstance(item, str):
@@ -191,8 +204,9 @@ def garment_kind(item: dict | str) -> str | None:
         allowed = BOTTOM_KINDS
     elif slot == "top":
         allowed = TOP_KINDS
-    # Title first, then category; never query or vision notes.
-    for source in (title, category):
+    # Title first, then category, then the listing URL slug.
+    # Never the search query or a vision caption.
+    for source in (title, category, listing_slug(item)):
         if not source:
             continue
         for kind, pattern in _KIND_PATTERNS:

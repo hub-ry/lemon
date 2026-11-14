@@ -305,10 +305,12 @@ def _item_record(slot: str, item: dict) -> dict:
 
 def piece_problems(url: str, kind: str) -> list[str]:
     """Quality problems of the current cutout of `url`; ["failed"] when no
-    cutout could be made. Never downloads."""
+    cutout could be made. Never downloads. 'folded' is left to the picker
+    — AI cleanup cannot unfold a pants photo."""
     if not cache_path(url, kind=kind).exists():
         return ["failed"]
-    return quality_problems(cached_score(url, kind=kind), kind)
+    problems = quality_problems(cached_score(url, kind=kind), kind)
+    return [name for name in problems if name != "folded"]
 
 
 def ai_slots_for(items: list[dict]) -> list[str]:
@@ -603,6 +605,82 @@ def ingest_generated_outfits(outfits: list[dict], styles: list[str] | None = Non
     return written
 
 
+
+def _gallery_items_by_url() -> dict[str, dict]:
+    by_url: dict[str, dict] = {}
+    if not GALLERY_DIR.exists():
+        return by_url
+    for path in GALLERY_DIR.glob("*.json"):
+        try:
+            meta = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        for item in meta.get("items") or []:
+            url = item.get("url") or ""
+            if url:
+                by_url[url] = item
+    return by_url
+
+
+def _enriched_items(row: dict, by_url: dict[str, dict]) -> list[dict]:
+    items = list(row.get("items") or [])
+    urls = list(row.get("item_urls") or [])
+    if not items and urls:
+        items = [{"url": url} for url in urls]
+    enriched = []
+    for index, item in enumerate(items):
+        url = item.get("url") or (urls[index] if index < len(urls) else "")
+        merged = dict(by_url.get(url) or {})
+        merged.update({key: val for key, val in item.items() if val})
+        if url and not merged.get("url"):
+            merged["url"] = url
+        enriched.append(merged)
+    return enriched
+
+
+def backfill_gallery_features(force: bool = False) -> int:
+    """Fill empty (or, if force, all) vote/comment feature snapshots.
+
+    Gallery cards restore size, brand, and image_url when a vote row
+    only kept the display record (no photo URL).
+    """
+    from principles import outfit_features, pieces_from_items
+    from votes import rows_missing_features, update_features
+    import sqlite3
+    import profile as profile_mod
+
+    by_url = _gallery_items_by_url()
+    if force:
+        rows = []
+        with sqlite3.connect(profile_mod.DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            for table in ("outfit_votes", "outfit_comments"):
+                for row in conn.execute(f"SELECT * FROM {table}"):
+                    rows.append({
+                        "table": table,
+                        "outfit_hash": row["outfit_hash"],
+                        "item_urls": json.loads(row["item_urls"] or "[]"),
+                        "items": json.loads(row["items"] or "[]"),
+                        "styles": json.loads(row["styles"] or "[]"),
+                        "formula": row["formula"] or "",
+                    })
+    else:
+        rows = rows_missing_features()
+    updated = 0
+    for row in rows:
+        items = _enriched_items(row, by_url)
+        features = outfit_features(
+            pieces_from_items(items),
+            formula=row.get("formula") or "",
+            styles=row.get("styles") or [],
+        )
+        if not features:
+            continue
+        update_features(row["table"], row["outfit_hash"], features)
+        updated += 1
+    return updated
+
+
 def _recover_image_urls(items: list[dict]) -> list[dict]:
     """Cards written before v4 stored no photo URL; find it again from the
     local listing caches by listing URL."""
@@ -784,6 +862,13 @@ def viewer_fit(path: Path) -> dict | None:
     urls = [item.get("url") or "" for item in (meta.get("items") or [])]
     meta = dict(meta)
     meta.setdefault("outfit_hash", outfit_hash(urls))
+    if not meta.get("features"):
+        from principles import outfit_features, pieces_from_items
+        meta["features"] = outfit_features(
+            pieces_from_items(meta.get("items") or []),
+            formula=meta.get("formula") or meta.get("name") or "",
+            styles=meta.get("styles") or [],
+        )
     return fit_data(meta, pieces, meta.get("ai_slots") or [])
 
 
@@ -853,13 +938,25 @@ def render() -> None:
             urls = [u for u in (fit.get("item_urls") or [
                 item.get("url") for item in (fit.get("items") or [])
             ]) if u]
+        from principles import outfit_features, pieces_from_items
+
+        def _snapshot(fit: dict) -> dict:
+            features = fit.get("features") or {}
+            if features:
+                return features
+            return outfit_features(
+                pieces_from_items(fit.get("items") or []),
+                formula=fit.get("formula") or fit.get("name") or "",
+                styles=fit.get("styles") or [],
+            )
+
         if event.get("action") == "vote" and fit is not None and event.get("label") in (1, -1):
             save_vote(
                 urls=urls,
                 label=int(event["label"]),
-                features=fit.get("features") or {},
+                features=_snapshot(fit),
                 items=fit.get("items") or [],
-                styles=[],
+                styles=fit.get("styles") or [],
                 formula=fit.get("formula") or fit.get("name") or "",
                 source="gallery",
             )
@@ -868,9 +965,9 @@ def render() -> None:
             save_comment(
                 urls=urls,
                 comment=str(event.get("comment") or ""),
-                features=fit.get("features") or {},
+                features=_snapshot(fit),
                 items=fit.get("items") or [],
-                styles=[],
+                styles=fit.get("styles") or [],
                 formula=fit.get("formula") or fit.get("name") or "",
                 source="gallery",
             )

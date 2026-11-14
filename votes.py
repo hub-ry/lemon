@@ -216,3 +216,38 @@ def comment_record(digest: str) -> dict[str, Any] | None:
         "features": json.loads(row["features"] or "{}"),
         "items": json.loads(row["items"] or "[]"),
     }
+
+
+def rows_missing_features() -> list[dict]:
+    """Vote and comment rows whose features snapshot is empty."""
+    out = []
+    with _connect() as conn:
+        conn.row_factory = sqlite3.Row
+        for table in ("outfit_votes", "outfit_comments"):
+            for row in conn.execute(f"SELECT * FROM {table}"):
+                raw = row["features"] or ""
+                try:
+                    features = json.loads(raw) if raw else {}
+                except json.JSONDecodeError:
+                    features = {}
+                if features:
+                    continue
+                out.append({
+                    "table": table,
+                    "outfit_hash": row["outfit_hash"],
+                    "item_urls": json.loads(row["item_urls"] or "[]"),
+                    "items": json.loads(row["items"] or "[]"),
+                    "styles": json.loads(row["styles"] or "[]"),
+                    "formula": row["formula"] or "",
+                })
+    return out
+
+
+def update_features(table: str, digest: str, features: dict) -> None:
+    if table not in {"outfit_votes", "outfit_comments"}:
+        raise ValueError(f"unknown table {table}")
+    with _connect() as conn:
+        conn.execute(
+            f"UPDATE {table} SET features = ? WHERE outfit_hash = ?",
+            (json.dumps(features), digest),
+        )

@@ -69,5 +69,16 @@ class KindTest(unittest.TestCase):
         self.assertIsNone(garment_kind(item))
 
 
+    def test_url_slug_can_classify_but_query_cannot(self):
+        jacket = {
+            "title": "The north face men's navy and blue jacket",
+            "query": "puffer jacket",
+        }
+        self.assertIsNone(garment_kind(jacket))
+        jacket["url"] = "https://www.depop.com/products/x-the-north-face-navy-puffer-9c2c/?q=ignored"
+        self.assertEqual(garment_kind(jacket), "closed_outer")
+        from slots import listing_slug
+        self.assertNotIn("ignored", listing_slug(jacket))
+
 if __name__ == "__main__":
     unittest.main()
