@@ -81,6 +81,7 @@ def fit_data(meta: dict, pieces: dict, ai_slots: list[str]) -> dict | None:
         "price_warning": meta.get("price_warning") or "",
         "formula": meta.get("formula") or meta.get("name") or "",
         "vote": meta.get("vote"),
+        "comment": meta.get("comment") or "",
         "features": meta.get("features") or {},
         "item_urls": urls,
     }
@@ -100,13 +101,20 @@ COMPONENT_DIR = Path(__file__).resolve().parent / "viewer_component"
 _viewer = components.declare_component("gallery_viewer", path=str(COMPONENT_DIR))
 
 
-def render_viewer(fits: list[dict], height: int, vote_count: int = 0, vote_goal: int = 50):
-    """Mount the one-fit viewer and return a vote event, or None."""
+def render_viewer(
+    fits: list[dict],
+    height: int,
+    vote_count: int = 0,
+    vote_goal: int = 50,
+    start_index: int = 0,
+):
+    """Mount the one-fit viewer and return a vote or comment event, or None."""
     return _viewer(
         fits=fits,
         height=height,
         vote_count=vote_count,
         vote_goal=vote_goal,
+        start_index=start_index,
         default=None,
         key="gallery_viewer",
     )

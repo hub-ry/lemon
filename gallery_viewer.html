@@ -15,8 +15,21 @@
   #thumbs button { width: 42px; font-size: 16px; }
   #thumbs button.on-up { border-color: #3ca05a; color: #3ca05a; opacity: 1; }
   #thumbs button.on-down { border-color: #c4544a; color: #c4544a; opacity: 1; }
+
+  #comment-row { display: flex; align-items: flex-end; gap: 8px; width: min(720px, 94%);
+    margin: 2px 0 8px; user-select: text; }
+  #comment { flex: 1; resize: none; height: 48px; padding: 8px 10px; font: inherit; font-size: 13px;
+    line-height: 1.35; color: inherit; background: rgba(127,127,127,.12);
+    border: 1px solid currentColor; border-radius: 8px; opacity: .85; outline: none; }
+  #comment:focus { opacity: 1; }
+  #comment::placeholder { color: inherit; opacity: .45; }
+  #save-comment { background: transparent; color: inherit; border: 1px solid currentColor;
+    opacity: .7; border-radius: 999px; height: 30px; padding: 0 14px; cursor: pointer; font-size: 13px;
+    user-select: none; }
+  #save-comment:hover { opacity: 1; }
+  #comment-status { font-size: 12px; opacity: .6; min-width: 52px; }
   #main { flex: 1; display: flex; gap: 28px; align-items: center; justify-content: center; width: 100%; min-height: 0; }
-  #stage { position: relative; height: calc(__HEIGHT__px - 56px); aspect-ratio: 9 / 16; }
+  #stage { position: relative; height: calc(__HEIGHT__px - 120px); aspect-ratio: 9 / 16; }
   .pc { position: absolute; object-fit: contain; transition: left .35s ease, top .35s ease, width .35s ease, height .35s ease, opacity .25s; }
   .pc.tile { border-radius: 6px; }
   .pc.inner { z-index: 1; } .pc.outer { z-index: 2; }
@@ -45,6 +58,11 @@
       <button id="down" title="Thumbs down (↓ or J)">👎</button>
     </span>
   </div>
+  <div id="comment-row">
+    <textarea id="comment" rows="2" placeholder="A note on this fit — why it works or doesn't"></textarea>
+    <button id="save-comment" type="button" title="Save comment (Enter)">Save</button>
+    <span id="comment-status"></span>
+  </div>
   <div id="main"><div id="stage"></div><div id="side"></div></div>
 </div>
 <script>
@@ -62,6 +80,10 @@ function show(i) {
   if (!FITS.length) { stage.innerHTML = ''; side.innerHTML = '<div class="name">No fits yet</div>';
     document.getElementById('count').textContent = '0 / 0';
     document.getElementById('votes').textContent = '';
+    const emptyBox = document.getElementById('comment');
+    if (emptyBox) { emptyBox.value = ''; emptyBox.disabled = true; }
+    const emptyStatus = document.getElementById('comment-status');
+    if (emptyStatus) emptyStatus.textContent = '';
     return; }
   idx = (i + FITS.length) % FITS.length;
   const f = FITS[idx];
@@ -70,6 +92,13 @@ function show(i) {
   const up = document.getElementById('up'), down = document.getElementById('down');
   up.className = f.vote === 1 ? 'on-up' : '';
   down.className = f.vote === -1 ? 'on-down' : '';
+  const box = document.getElementById('comment');
+  const status = document.getElementById('comment-status');
+  if (box && document.activeElement !== box) {
+    box.disabled = false;
+    box.value = f.comment || '';
+    if (status) status.textContent = f.comment ? 'Saved' : '';
+  }
   stage.innerHTML = '';
   const stack = [];
   for (const p of f.pieces || []) {
@@ -92,38 +121,86 @@ function show(i) {
   }
   if (f.total) h += '<div class="total">Total ' + esc(f.total) + '</div>';
   if (f.price_warning) h += '<div class="warn">' + esc(f.price_warning) + '</div>';
-  h += '<div class="hint">← → to flip fits · ↑ / K up · ↓ / J down</div>';
+  h += '<div class="hint">← → to flip fits · ↑ / K up · ↓ / J down · Enter saves a note, Esc leaves the box</div>';
   side.innerHTML = h;
 }
 function sendVote(label) {
   if (!FITS.length) return;
   const f = FITS[idx];
-  const payload = {action: 'vote', label: label, hash: f.outfit_hash || '', ts: Date.now()};
+  const payload = {action: 'vote', label: label, hash: f.outfit_hash || '', index: idx, ts: Date.now()};
   if (window.__fitVote) window.__fitVote(payload);
   // Optimistic mark so the button lights up before the rerun.
   f.vote = label;
   show(idx);
 }
+function typingInComment() {
+  try {
+    const a = document.activeElement;
+    if (a && (a.id === 'comment' || a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable))
+      return true;
+  } catch (err) {}
+  return false;
+}
+function setCommentStatus(text) {
+  const status = document.getElementById('comment-status');
+  if (status) status.textContent = text || '';
+}
+function saveComment() {
+  if (!FITS.length) return;
+  const field = document.getElementById('comment');
+  const text = field ? field.value : '';
+  const f = FITS[idx];
+  const payload = {action: 'comment', comment: text, hash: f.outfit_hash || '', index: idx, ts: Date.now()};
+  if (window.__fitVote) window.__fitVote(payload);
+  f.comment = text;
+  setCommentStatus(text.trim() ? 'Saved' : '');
+}
 function onKey(e) {
   const t = e.target, tag = t && t.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || (t && t.isContentEditable)) return;
+  // Arrow keys and vote shortcuts must be ignored while typing a comment,
+  // including when this handler is bound on the parent document.
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || (t && t.isContentEditable) || typingInComment()) return;
   if (e.key === 'ArrowRight') { show(idx+1); e.preventDefault(); }
   else if (e.key === 'ArrowLeft') { show(idx-1); e.preventDefault(); }
   else if (e.key === 'ArrowUp' || e.key === 'k' || e.key === 'K') { sendVote(1); e.preventDefault(); }
   else if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'J') { sendVote(-1); e.preventDefault(); }
 }
+const root = document.getElementById('root');
 document.getElementById('prev').onclick = () => { show(idx-1); root.focus(); };
 document.getElementById('next').onclick = () => { show(idx+1); root.focus(); };
 document.getElementById('up').onclick = () => { sendVote(1); root.focus(); };
 document.getElementById('down').onclick = () => { sendVote(-1); root.focus(); };
-const root = document.getElementById('root');
+document.getElementById('save-comment').onclick = () => { saveComment(); };
+const commentBox = document.getElementById('comment');
+commentBox.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    commentBox.blur();
+    root.focus();
+  } else if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    saveComment();
+  } else {
+    e.stopPropagation();
+  }
+});
+commentBox.addEventListener('mousedown', (e) => e.stopPropagation());
 window.addEventListener('keydown', onKey);
-root.addEventListener('mousedown', () => root.focus());
+root.addEventListener('mousedown', (e) => {
+  if (e.target && e.target.closest && e.target.closest('textarea, input, #comment-row, button, a')) return;
+  root.focus();
+});
 try {
   const pw = window.parent;
   if (pw.__fitViewerKey) pw.document.removeEventListener('keydown', pw.__fitViewerKey);
-  pw.__fitViewerKey = e => { if (window.frameElement && window.frameElement.isConnected &&
-      window.frameElement.offsetParent !== null) onKey(e); };
+  pw.__fitViewerKey = e => {
+    if (!(window.frameElement && window.frameElement.isConnected &&
+        window.frameElement.offsetParent !== null)) return;
+    if (typingInComment()) return;
+    onKey(e);
+  };
   pw.document.addEventListener('keydown', pw.__fitViewerKey);
 } catch (err) {}
 show(0);

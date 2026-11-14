@@ -814,7 +814,14 @@ def render() -> None:
         fit = _viewer_fit_cached(str(card["path"]), card["mtime"])
         if fit:
             fits.append(fit)
-    from votes import VOTE_GOAL, save_vote, vote_tally, votes_for
+    from votes import (
+        VOTE_GOAL,
+        comments_for,
+        save_comment,
+        save_vote,
+        vote_tally,
+        votes_for,
+    )
     from gallery_viewer import render_viewer
 
     tally = vote_tally()
@@ -822,24 +829,45 @@ def render() -> None:
         f"Your taste: {tally['total']} / {tally['goal']} votes "
         f"({tally['up']} up, {tally['down']} down). "
         "After 50 the app can start learning what you like. "
-        "↑ or K to thumbs up, ↓ or J to thumbs down."
+        "↑ or K to thumbs up, ↓ or J to thumbs down. "
+        "Leave a note on any fit (Enter to save, Esc to return to the arrows)."
     )
-    known = votes_for([fit.get("outfit_hash") or "" for fit in fits])
+    hashes = [fit.get("outfit_hash") or "" for fit in fits]
+    known = votes_for(hashes)
+    notes = comments_for(hashes)
     for fit in fits:
-        fit["vote"] = known.get(fit.get("outfit_hash") or "")
-    event = render_viewer(fits, VIEWER_HEIGHT, tally["total"], VOTE_GOAL)
-    if isinstance(event, dict) and event.get("action") == "vote":
-        label = event.get("label")
+        digest = fit.get("outfit_hash") or ""
+        fit["vote"] = known.get(digest)
+        fit["comment"] = notes.get(digest, fit.get("comment") or "")
+    start_index = int(st.session_state.get("gallery_viewer_idx") or 0)
+    event = render_viewer(
+        fits, VIEWER_HEIGHT, tally["total"], VOTE_GOAL, start_index=start_index
+    )
+    if isinstance(event, dict):
+        if isinstance(event.get("index"), int):
+            st.session_state["gallery_viewer_idx"] = event["index"]
         digest = event.get("hash") or ""
         fit = next((f for f in fits if f.get("outfit_hash") == digest), None)
-        if fit is not None and label in (1, -1):
-            urls = fit.get("item_urls") or [
+        urls = []
+        if fit is not None:
+            urls = [u for u in (fit.get("item_urls") or [
                 item.get("url") for item in (fit.get("items") or [])
-            ]
-            # fit_data stores items with display slots; recover urls.
+            ]) if u]
+        if event.get("action") == "vote" and fit is not None and event.get("label") in (1, -1):
             save_vote(
-                urls=[u for u in urls if u],
-                label=int(label),
+                urls=urls,
+                label=int(event["label"]),
+                features=fit.get("features") or {},
+                items=fit.get("items") or [],
+                styles=[],
+                formula=fit.get("formula") or fit.get("name") or "",
+                source="gallery",
+            )
+            st.rerun()
+        if event.get("action") == "comment" and fit is not None:
+            save_comment(
+                urls=urls,
+                comment=str(event.get("comment") or ""),
                 features=fit.get("features") or {},
                 items=fit.get("items") or [],
                 styles=[],

@@ -39,6 +39,15 @@ class FitDataTest(unittest.TestCase):
     def test_no_pieces_means_no_fit(self):
         self.assertIsNone(fit_data({}, {"top": None}, []))
 
+    def test_fit_data_carries_a_saved_comment(self):
+        meta = {
+            "name": "da-knit",
+            "items": [{"slot": "top", "title": "Jumper", "url": "https://d/a"}],
+            "comment": "Love the knit, skip the loafers",
+        }
+        fit = fit_data(meta, {"top": piece(300, 300)}, [])
+        self.assertEqual(fit["comment"], "Love the knit, skip the loafers")
+
 
 class ViewerHtmlTest(unittest.TestCase):
     def test_fits_are_embedded_and_script_tags_escaped(self):
@@ -52,6 +61,18 @@ class ViewerHtmlTest(unittest.TestCase):
         self.assertIn("ArrowDown", html)
         self.assertIn("👍", html)
         self.assertNotIn("__HEIGHT__", html)
+
+    def test_comment_box_saves_on_enter_and_ignores_shortcuts_while_typing(self):
+        html = viewer_html([], 700)
+        self.assertIn('id="comment"', html)
+        self.assertIn("save-comment", html)
+        self.assertIn("saveComment", html)
+        self.assertIn("Escape", html)
+        self.assertIn("Enter", html)
+        self.assertIn("typingInComment", html)
+        self.assertIn("TEXTAREA", html)
+        # Parent-document key hook must also bail out while the box is focused.
+        self.assertIn("if (typingInComment()) return", html)
 
 
 class QualityTest(unittest.TestCase):

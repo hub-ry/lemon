@@ -49,6 +49,53 @@ class VotesTest(unittest.TestCase):
         b = ["u3", "u1", "u2"]
         self.assertEqual(votes.outfit_hash(a), votes.outfit_hash(b))
 
+    def test_comment_saves_without_a_vote_and_can_be_updated(self):
+        urls = ["https://depop.com/a", "https://depop.com/c"]
+        digest = votes.save_comment(
+            urls=urls,
+            comment="Blazer works, loafers feel off",
+            features={"formula": "da-blazer"},
+            items=[{"slot": "top", "title": "Blazer"}],
+            styles=["Dark Academia"],
+            formula="da-blazer",
+        )
+        self.assertEqual(votes.vote_count(), 0)
+        self.assertEqual(
+            votes.comments_for([digest])[digest],
+            "Blazer works, loafers feel off",
+        )
+        rec = votes.comment_record(digest)
+        self.assertEqual(rec["comment"], "Blazer works, loafers feel off")
+        self.assertEqual(rec["features"]["formula"], "da-blazer")
+        self.assertEqual(rec["item_urls"], urls)
+        created = rec["created_at"]
+        votes.save_comment(urls=urls, comment="Updated: skip the loafers")
+        rec2 = votes.comment_record(digest)
+        self.assertEqual(rec2["comment"], "Updated: skip the loafers")
+        self.assertEqual(rec2["created_at"], created)
+        self.assertEqual(len(votes.comments_for([digest])), 1)
+
+    def test_blank_comment_clears_the_row(self):
+        urls = ["u1", "u2"]
+        digest = votes.save_comment(urls=urls, comment="temp")
+        self.assertIn(digest, votes.comments_for([digest]))
+        votes.save_comment(urls=urls, comment="   ")
+        self.assertEqual(votes.comments_for([digest]), {})
+        self.assertIsNone(votes.comment_record(digest))
+
+    def test_raw_text_is_kept_verbatim_for_the_learner(self):
+        urls = ["u1"]
+        text = "Too \"loud\" — not DA. 50% polyester?? \nline 2"
+        digest = votes.save_comment(urls=urls, comment=text)
+        self.assertEqual(votes.comment_record(digest)["comment"], text)
+
+    def test_comment_and_vote_are_independent(self):
+        urls = ["u1", "u2"]
+        digest = votes.save_comment(urls=urls, comment="nice knit")
+        votes.save_vote(urls=urls, label=1, features={"x": 1})
+        self.assertEqual(votes.vote_count(), 1)
+        self.assertEqual(votes.comments_for([digest])[digest], "nice knit")
+
 
 if __name__ == "__main__":
     unittest.main()
