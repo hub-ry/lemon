@@ -12,10 +12,9 @@ from aigen import (
     ordered_pieces,
 )
 from closet import build_closet
+from layers import assign_layers
 from cutout import cache_path, get_cutouts
 from fitcard import (
-    LINE_Y,
-    assign_layers,
     compose,
     label_parts,
     to_data_uri,
@@ -106,41 +105,23 @@ CARD_CSS = """
 }
 .fit-frame img { width: 100%; height: 100%; display: block; }
 .fit-zone { position: absolute; inset: 0; pointer-events: none; }
-.fit-veil {
-  position: absolute; inset: 0; z-index: 1;
-  background: #fff; opacity: 0; transition: opacity 0.35s ease;
-}
-.fit-line {
-  position: absolute; left: 2%; right: 2%; height: 3.2%; z-index: 2;
-  border-bottom: 1.5px solid #3a3a3a;
-  border-radius: 0 0 50% 50% / 0 0 100% 100%;
-  opacity: 0; transition: opacity 0.3s ease 0.15s;
-}
-.fit-piece {
+.fit-piece, .fit-catch {
   position: absolute; display: block; pointer-events: auto;
   left: var(--x); top: var(--y); width: var(--w); height: var(--h);
-  transform-origin: 50% 0;
-  transition: left 0.6s cubic-bezier(.2,.8,.2,1), top 0.6s cubic-bezier(.2,.8,.2,1),
-    width 0.6s cubic-bezier(.2,.8,.2,1), height 0.6s cubic-bezier(.2,.8,.2,1);
+  transition: left 0.55s cubic-bezier(.22,.9,.25,1), top 0.55s cubic-bezier(.22,.9,.25,1),
+    width 0.55s cubic-bezier(.22,.9,.25,1), height 0.55s cubic-bezier(.22,.9,.25,1),
+    opacity 0.35s ease;
 }
+.fit-catch { z-index: 2; }
 .fit-piece img { width: 100%; height: 100%; display: block; }
-.fit-pin {
-  position: absolute; top: -9px; width: 5px; height: 17px; z-index: 6;
-  background: linear-gradient(#d9b48a, #b8875a); border-radius: 2px;
-  box-shadow: 0 0 0 1px rgba(0,0,0,0.12);
-  opacity: 0; transition: opacity 0.25s ease;
+.fit-piece.fit-top { opacity: 0; }
+.fit-zone:hover .fit-piece, .fit-zone:hover .fit-catch {
+  left: var(--sx); top: var(--sy); width: var(--sw); height: var(--sh);
 }
-.fit-zone:hover .fit-veil { opacity: 0.94; pointer-events: auto; }
-.fit-zone:hover .fit-line { opacity: 1; }
-.fit-zone:hover .fit-piece {
-  left: var(--hx); top: var(--hy); width: var(--hw); height: var(--hh);
-  animation: fit-sway 2.6s ease-in-out var(--d) infinite;
-}
-.fit-zone:hover .fit-pin { opacity: 1; transition-delay: 0.45s; }
-@keyframes fit-sway {
-  0%, 100% { transform: rotate(0deg); }
-  25% { transform: rotate(1.8deg); }
-  75% { transform: rotate(-1.8deg); }
+.fit-zone:hover .fit-piece.fit-top { opacity: 1; }
+.fit-layered {
+  color: #808495; font-size: 0.72rem; font-weight: 700;
+  letter-spacing: 0.08em; margin-left: 8px;
 }
 .fit-hot { position: absolute; display: block; border-radius: 8px; }
 .fit-hot:hover { background: rgba(17, 17, 17, 0.04); }
@@ -234,6 +215,11 @@ SLOT_NAMES = {
 }
 
 
+def _cutout_kind(slot: str) -> str:
+    """Shoe photos get the extra shoe-box cleanup."""
+    return "shoes" if slot == "shoes" else "garment"
+
+
 @st.cache_data(show_spinner=False, max_entries=200)
 def fit_card_image(
     pieces: tuple[tuple[str, str], ...],
@@ -242,13 +228,13 @@ def fit_card_image(
     each piece's hotspot box, and the layered stack (top under layer) as
     PNG data URIs with their flat-lay and clothesline boxes. Cutouts come
     from the disk cache."""
-    cutouts = get_cutouts([url for _, url in pieces])
+    cutouts = get_cutouts({url: _cutout_kind(slot) for slot, url in pieces})
     card, placed, stack = compose(
         {slot: cutouts.get(url) for slot, url in pieces}
     )
     stack_out = [
         {"slot": p["slot"], "uri": to_png_uri(p["image"]),
-         "rect": p["rect"], "hang": p["hang"]}
+         "rect": p["rect"], "split": p["split"]}
         for p in stack
     ]
     return to_data_uri(card), placed, stack_out
@@ -264,13 +250,16 @@ def _box_vars(prefix: str, box) -> str:
 
 def prepare_cutouts(outfits: list[dict]) -> None:
     """Cut out every uncached photo in the feed in one concurrent batch."""
-    urls = [
-        item.get("image_url")
+    kinds = {
+        item.get("image_url"): _cutout_kind(slot)
         for outfit in outfits
-        for item in outfit["outfit"].values()
+        for slot, item in outfit["outfit"].items()
         if item.get("image_url")
-    ]
-    missing = [url for url in urls if not cache_path(url).exists()]
+    }
+    missing = {
+        url: kind for url, kind in kinds.items()
+        if not cache_path(url, kind=kind).exists()
+    }
     if missing:
         with st.spinner(f"Cutting out {len(missing)} pieces..."):
             get_cutouts(missing)
@@ -278,8 +267,9 @@ def prepare_cutouts(outfits: list[dict]) -> None:
 
 def fit_frame_html(outfit: dict) -> str:
     """The flat-lay image with a clickable hotspot over each piece. A
-    top + layer stack is drawn as separate cutouts over the image; hovering
-    it hangs each garment on a clothesline until the mouse leaves."""
+    top + layer stack is drawn as separate cutouts over the image: at rest
+    only the outer garment shows; hovering slides it aside so the outer
+    and inner pieces sit side by side, and they slide back on mouse-out."""
     pieces = tuple(
         (slot, item.get("image_url") or "")
         for slot, item in outfit["outfit"].items()
@@ -300,26 +290,30 @@ def fit_frame_html(outfit: dict) -> str:
         )
     zone = ""
     if stack:
-        line = LINE_Y * 100
-        hung = []
+        outer = stack[-1]
+        sx0 = min(p["split"][0] for p in stack)
+        sy0 = min(p["split"][1] for p in stack)
+        sx1 = max(p["split"][2] for p in stack)
+        sy1 = max(p["split"][3] for p in stack)
+        layers_html = []
         for order, piece in enumerate(stack):
             item = outfit["outfit"][piece["slot"]]
             url = html.escape(item.get("url") or "#", quote=True)
             title = html.escape(item.get("title") or piece["slot"], quote=True)
-            hung.append(
+            layers_html.append(
                 f'<a class="fit-piece fit-{piece["slot"]}" href="{url}" '
                 f'target="_blank" rel="noopener" title="{title}" style="'
-                f'{_box_vars("", piece["rect"])}{_box_vars("h", piece["hang"])}'
-                f'--d:{0.55 + order * 0.35:.2f}s;z-index:{3 + order}">'
-                f'<img src="{piece["uri"]}" alt="{title}" />'
-                f'<i class="fit-pin" style="left:22%"></i>'
-                f'<i class="fit-pin" style="right:22%"></i></a>'
+                f'{_box_vars("", piece["rect"])}{_box_vars("s", piece["split"])}'
+                f'z-index:{3 + order}">'
+                f'<img src="{piece["uri"]}" alt="{title}" /></a>'
             )
-        zone = (
-            '<div class="fit-zone"><div class="fit-veil"></div>'
-            f'<div class="fit-line" style="top:{line - 2.4:.2f}%"></div>'
-            f'{"".join(hung)}</div>'
+        # The catcher keeps the hover alive while the outer garment
+        # slides out from under the cursor.
+        catcher = (
+            f'<div class="fit-catch" style="{_box_vars("", outer["rect"])}'
+            f'{_box_vars("s", (sx0, sy0, sx1, sy1))}"></div>'
         )
+        zone = f'<div class="fit-zone">{catcher}{"".join(layers_html)}</div>'
     return (
         f'<div class="fit-frame"><img class="fit-base" src="{uri}" '
         f'alt="Outfit flat lay" />{"".join(hotspots)}{zone}</div>'
@@ -362,8 +356,12 @@ def render_fit_card(index: int, outfit: dict) -> None:
                 f'<span class="fit-total">{html.escape(total)}</span>'
                 if total else ""
             )
+            layered = (
+                '<span class="fit-layered">Layered · hover to split</span>'
+                if "layer" in outfit["outfit"] else ""
+            )
             st.html(
-                f'<div class="fit-head"><span>Fit {index + 1:02d}</span>'
+                f'<div class="fit-head"><span>Fit {index + 1:02d}{layered}</span>'
                 f"{total_html}</div>"
             )
             for category, item in outfit["outfit"].items():

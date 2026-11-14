@@ -22,30 +22,21 @@ Box = tuple[float, float, float, float]  # x0, y0, x1, y1 as canvas fractions
 
 # Measured off @kts.fitz posts: left column ~56% wide, right column ~38%.
 TOP_BOX: Box = (0.04, 0.06, 0.58, 0.44)
-BOTTOM_BOX: Box = (0.05, 0.46, 0.57, 0.97)
+BOTTOM_BOX: Box = (0.04, 0.45, 0.56, 0.98)
 SHOES_BOX: Box = (0.59, 0.65, 0.97, 0.87)
 ACCESSORY_COLUMN: Box = (0.61, 0.07, 0.95, 0.62)
-# With nothing in the right column above the shoes, the top may widen
-# into it and the shoes ride a little higher, like kts.fitz's 3-piece fits.
-TOP_BOX_WIDE: Box = (0.03, 0.05, 0.70, 0.45)
-SHOES_BOX_HIGH: Box = (0.58, 0.54, 0.97, 0.80)
+# With no accessories the right column would sit empty, so the top widens
+# into it and the shoes grow and ride higher; pieces fill the canvas.
+TOP_BOX_WIDE: Box = (0.03, 0.04, 0.80, 0.44)
+SHOES_BOX_HIGH: Box = (0.57, 0.49, 0.98, 0.84)
 
 MAIN_SLOTS = ("top", "layer", "bottom", "shoes")
-# Stack geometry, relative to the outer layer: the inner top is narrower
-# and rides up so its collar shows above the jacket's.
-INNER_WIDTH = 0.82
-INNER_RISE = 0.045
-# Clothesline hover: the string runs across the upper card and each
-# stacked garment hangs from it in its own cell.
-LINE_Y = 0.07
-HANG_AREA: Box = (0.05, 0.085, 0.95, 0.52)
-HANG_GAP = 0.04
+# A layered top rests as the outer garment alone; the inner piece hides
+# under it (scaled into the outer's body) until hover splits them.
+INNER_HIDDEN_SCALE = 0.8
+# Hover: outer and inner end up side by side across this band.
+SPLIT_BOX: Box = (0.03, 0.04, 0.97, 0.45)
 
-LAYER_WORDS = (
-    "jacket", "overshirt", "blazer", "coat", "cardigan", "fleece", "puffer",
-    "windbreaker", "bomber", "shacket", "flannel", "zip up", "zip-up",
-    "hoodie", "parka", "anorak", "varsity", "overcoat", "trucker",
-)
 PRICE_RE = re.compile(r"([^\d\s.,]*)\s*([\d,]+(?:\.\d+)?)")
 
 
@@ -89,47 +80,24 @@ def _pixel_box(box: Box, canvas: tuple[int, int]) -> tuple[int, int, int, int]:
             round(box[2] * cw), round(box[3] * ch))
 
 
-def stack_rects(
+def split_rects(
     inner: tuple[int, int],
     outer: tuple[int, int],
-    box: tuple[int, int, int, int],
-) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
-    """Pixel rects for an inner top under an outer layer, together scaled
-    to fit `box`. The inner top is centered, a bit narrower, and raised so
-    its neckline peeks out; its hem shows if it is longer than the jacket."""
-    ow, oh = 1000.0, 1000.0 * outer[1] / outer[0]
-    iw = ow * INNER_WIDTH
-    ih = iw * inner[1] / inner[0]
-    ix0, iy0 = (ow - iw) / 2, -INNER_RISE * oh
-    gy0, gy1 = min(0.0, iy0), max(oh, iy0 + ih)
-    gx0, gx1 = 0.0, ow
-    gx, gy, gx2, gy2 = fit_rect((round(gx1 - gx0), round(gy1 - gy0)), box)
-    scale = (gx2 - gx) / (gx1 - gx0)
-
-    def place(x0, y0, x1, y1):
-        return (round(gx + (x0 - gx0) * scale), round(gy + (y0 - gy0) * scale),
-                round(gx + (x1 - gx0) * scale), round(gy + (y1 - gy0) * scale))
-
-    return place(ix0, iy0, ix0 + iw, iy0 + ih), place(0, 0, ow, oh)
-
-
-def hang_rects(
-    sizes: list[tuple[int, int]], canvas: tuple[int, int] = CANVAS_SIZE
-) -> list[Box]:
-    """Clothesline spots, left to right: each garment fits its cell and
-    hangs from the top of it (top-aligned, centered across)."""
-    x0, y0, x1, y1 = HANG_AREA
-    count = max(1, len(sizes))
-    cell = (x1 - x0 - HANG_GAP * (count - 1)) / count
+    box: Box,
+    canvas: tuple[int, int] = CANVAS_SIZE,
+) -> tuple[Box, Box]:
+    """Side-by-side spots for the hover state: inner on the left, outer
+    on the right, splitting `box` (canvas fractions) in two."""
+    x0, y0, x1, y1 = box
+    mid = (x0 + x1) / 2
+    gap = 0.015
     cw, ch = canvas
-    rects = []
-    for i, size in enumerate(sizes):
-        cx0 = x0 + i * (cell + HANG_GAP)
-        px = _pixel_box((cx0, y0, cx0 + cell, y1), canvas)
-        rx0, ry0, rx1, ry1 = fit_rect(size, px)
-        top = px[1]
-        rects.append((rx0 / cw, top / ch, rx1 / cw, (top + ry1 - ry0) / ch))
-    return rects
+    left = _pixel_box((x0, y0, mid - gap, y1), canvas)
+    right = _pixel_box((mid + gap, y0, x1, y1), canvas)
+    li = fit_rect(inner, left)
+    ro = fit_rect(outer, right)
+    return ((li[0] / cw, li[1] / ch, li[2] / cw, li[3] / ch),
+            (ro[0] / cw, ro[1] / ch, ro[2] / cw, ro[3] / ch))
 
 
 def _paste(card: Image.Image, image: Image.Image, rect) -> None:
@@ -147,7 +115,7 @@ def compose(
     """White flat lay, each placed piece's rect as canvas fractions (for
     hotspots), and the layered stack. When an outfit has both a top and a
     layer, those two are left off the image and returned in `stack`
-    (inner first) with their flat-lay and clothesline rects, so the page
+    (inner first) with their resting and side-by-side rects, so the page
     can draw and animate them. Slots whose image is None are left out."""
     present = [slot for slot, value in pieces.items() if value is not None]
     boxes = layout(present)
@@ -162,16 +130,20 @@ def compose(
     stack: list[dict] = []
     if stacked:
         inner_img, outer_img = pieces["top"][0], pieces["layer"][0]
-        inner, outer = stack_rects(
-            inner_img.size, outer_img.size, _pixel_box(boxes["top"], canvas)
+        outer = fit_rect(outer_img.size, _pixel_box(boxes["top"], canvas))
+        ox0, oy0, ox1, oy1 = outer
+        dx = round((ox1 - ox0) * (1 - INNER_HIDDEN_SCALE) / 2)
+        dy = round((oy1 - oy0) * (1 - INNER_HIDDEN_SCALE) / 2)
+        inner = fit_rect(inner_img.size, (ox0 + dx, oy0 + dy, ox1 - dx, oy1 - dy))
+        split_inner, split_outer = split_rects(
+            inner_img.size, outer_img.size, SPLIT_BOX, canvas
         )
-        hangs = hang_rects([outer_img.size, inner_img.size], canvas)
         placed["top"], placed["layer"] = frac(inner), frac(outer)
         stack = [
             {"slot": "top", "image": inner_img, "rect": frac(inner),
-             "hang": hangs[1]},
+             "split": split_inner},
             {"slot": "layer", "image": outer_img, "rect": frac(outer),
-             "hang": hangs[0]},
+             "split": split_outer},
         ]
 
     for slot in present:
@@ -191,10 +163,11 @@ def compose(
 
 
 def flatten(card: Image.Image, stack: list[dict]) -> Image.Image:
-    """The card with its stack drawn in, inner first (static fallback)."""
+    """The card with its stack drawn in at rest: only the outer garment
+    shows, since the inner one hides beneath it (static fallback)."""
     out = card.copy()
     cw, ch = out.size
-    for piece in stack:
+    for piece in stack[-1:]:
         x0, y0, x1, y1 = piece["rect"]
         _paste(out, piece["image"],
                (round(x0 * cw), round(y0 * ch), round(x1 * cw), round(y1 * ch)))
@@ -207,40 +180,6 @@ def to_png_uri(image: Image.Image, max_side: int = 700) -> str:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=True)
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
-
-
-def is_layer(item: dict) -> bool:
-    title = (item.get("title") or "").lower()
-    return any(word in title for word in LAYER_WORDS)
-
-
-def assign_layers(outfits: list[dict], top_pool: list[dict], used: set[str]) -> None:
-    """Give each outfit a top plus an outer layer where the pool allows.
-    An outfit whose top is already a jacket gets an inner top under it;
-    otherwise a jacket-like listing goes over its top. Items come only
-    from the real pool, never reused, and join `used`."""
-    for outfit in outfits:
-        pieces = outfit["outfit"]
-        top = pieces.get("top")
-        if not top or "layer" in pieces:
-            continue
-        want_layer = not is_layer(top)
-        match = next(
-            (item for item in top_pool
-             if item.get("url") not in used and item.get("url") != top.get("url")
-             and is_layer(item) == want_layer),
-            None,
-        )
-        if match is None:
-            continue
-        used.add(match["url"])
-        if want_layer:
-            outer, inner = match, top
-        else:
-            outer, inner = top, match
-        rebuilt = {"top": inner, "layer": outer}
-        rebuilt.update({k: v for k, v in pieces.items() if k != "top"})
-        outfit["outfit"] = rebuilt
 
 
 def to_data_uri(image: Image.Image) -> str:

@@ -1,0 +1,89 @@
+"""Which tops can be layered: classification and pairing rules."""
+
+import unittest
+
+from layers import assign_layers, can_layer, classify, is_plain_tee
+
+
+def top(title, url=None, **extra):
+    return {"title": title, "url": url or f"u/{title}", **extra}
+
+
+class ClassifyTest(unittest.TestCase):
+    def test_kinds_from_titles(self):
+        cases = {
+            "Ralph lauren men's grey tailored jacket": "blazer",
+            "Hugo boss navy wool blazer": "blazer",
+            "Vintage camel wool overcoat": "long_coat",
+            "Burberry trench coat": "long_coat",
+            "Pendleton flannel shirt": "overshirt",
+            "Brooks brothers oxford button down": "dress_shirt",
+            "Charles tyrwhitt men's white shirt": "dress_shirt",
+            "Hanes men's white t-shirt": "tee",
+            "The north face nuptse puffer jacket": "closed_outer",
+            "Carhartt hoodie": "closed_outer",
+            "Levi's denim jacket": "open_jacket",
+            "Merino turtleneck sweater": "knit",
+        }
+        for title, kind in cases.items():
+            self.assertEqual(classify(top(title)), kind, title)
+
+    def test_title_beats_query_and_query_breaks_ties(self):
+        puffer = top("The north face men's black jacket",
+                     query="men's streetwear puffer jacket")
+        self.assertEqual(classify(puffer), "closed_outer")
+        coat = top("Men's preloved black coat", query="men's long wool overcoat")
+        self.assertEqual(classify(coat), "long_coat")
+        self.assertIsNone(classify(top("Men's black jacket")))
+        # Generic Depop titles stay unclassified rather than guessed.
+        self.assertIsNone(classify(top("Men's multi colour shirt")))
+        self.assertIsNone(classify(top("Off-White Nike blazer Low sneakers")))
+
+    def test_category_and_vision_count(self):
+        self.assertEqual(classify(top("Men's grey", category="Blazers")), "blazer")
+        self.assertEqual(
+            classify(top("Men's navy jacket", vision_reason="classic peacoat wool overcoat")),
+            "long_coat",
+        )
+
+    def test_plain_tee(self):
+        self.assertTrue(is_plain_tee(top("Hanes men's white t-shirt")))
+        self.assertFalse(is_plain_tee(top("Vintage band tour t-shirt black")))
+
+
+class PairingTest(unittest.TestCase):
+    def test_real_pairs(self):
+        self.assertTrue(can_layer(top("Wool blazer"), top("White oxford shirt")))
+        self.assertTrue(can_layer(top("Camel overcoat"), top("Grey wool blazer")))
+        self.assertTrue(can_layer(top("Flannel shirt"), top("Plain white t-shirt")))
+
+    def test_nonsense_pairs(self):
+        puffer = top("North face nuptse puffer")
+        self.assertFalse(can_layer(puffer, top("Plain black t-shirt")))
+        self.assertFalse(can_layer(top("Wool blazer"), top("Plain black t-shirt")))
+        self.assertFalse(can_layer(top("Flannel shirt"), top("Graphic band t-shirt")))
+        self.assertFalse(can_layer(top("Grey hoodie"), top("White oxford shirt")))
+        self.assertFalse(can_layer(top("Men's black jacket"), top("White t-shirt")))
+
+    def test_assign_layers(self):
+        tee = top("Plain white t-shirt")
+        outfits = [
+            {"outfit": {"top": top("Black puffer jacket"), "bottom": top("jeans")}},
+            {"outfit": {"top": tee, "bottom": top("cargos")}},
+            {"outfit": {"top": top("Navy wool blazer"), "shoes": top("loafers")}},
+        ]
+        pool = [top("Graphic tee"), top("Red flannel shirt"),
+                top("White oxford button down"), top("Taken flannel", url="u/x")]
+        used = {"u/x"}
+        assign_layers(outfits, pool, used)
+        self.assertNotIn("layer", outfits[0]["outfit"])          # puffer
+        self.assertEqual(outfits[1]["outfit"]["layer"]["title"], "Red flannel shirt")
+        self.assertIs(outfits[1]["outfit"]["top"], tee)
+        self.assertEqual(outfits[2]["outfit"]["top"]["title"], "White oxford button down")
+        self.assertEqual(outfits[2]["outfit"]["layer"]["title"], "Navy wool blazer")
+        self.assertEqual(list(outfits[2]["outfit"]), ["top", "layer", "shoes"])
+        self.assertIn("u/Red flannel shirt", used)
+
+
+if __name__ == "__main__":
+    unittest.main()
