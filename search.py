@@ -55,6 +55,11 @@ USER_AGENTS = [
 PRODUCT_IMAGE_PREFIX = "https://media-photos.depop.com/"
 
 
+def _node_text(node) -> str:
+    """Stripped text of a BeautifulSoup node, or "" when it is missing."""
+    return node.get_text(strip=True) if node is not None else ""
+
+
 def parse_listings(html: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
     listings = []
@@ -65,19 +70,21 @@ def parse_listings(html: str) -> list[dict]:
 
         # The link's aria-label carries the descriptive listing name, which
         # includes color and style words; fall back to the visible brand/size.
-        visible_title = " ".join(
-            text
-            for el in (card.select_one(".DwMxCG_brandName"),
-                       card.select_one(".DwMxCG_sizeAttributeText"))
-            if el is not None
-            for text in [el.get_text(strip=True)]
-            if text
-        )
+        brand = _node_text(card.select_one(".DwMxCG_brandName"))
+        size = _node_text(card.select_one(".DwMxCG_sizeAttributeText"))
+        visible_title = " ".join(part for part in (brand, size) if part)
         title = link.get("aria-label", "").strip() or visible_title
 
-        prices = card.select(".wP4UMW_price")
-        # The last price node is the sale price when an item is discounted.
-        price = prices[-1].get_text(strip=True) if prices else ""
+        prices = [
+            text for text in (_node_text(node) for node in card.select(".wP4UMW_price"))
+            if text
+        ]
+        # The last price node is the sale price when an item is discounted;
+        # the first is then the struck-through original.
+        price = prices[-1] if prices else ""
+        original_price = (
+            prices[0] if len(prices) > 1 and prices[0] != price else ""
+        )
 
         # Scope to the product link itself, so seller avatars or other images
         # elsewhere on the card can never leak into the listing.
@@ -96,6 +103,9 @@ def parse_listings(html: str) -> list[dict]:
             "price": price,
             "url": "https://www.depop.com" + link["href"],
             "image_url": image_url,
+            "brand": brand,
+            "size": size,
+            "original_price": original_price,
         })
     return listings
 
@@ -327,6 +337,7 @@ def _similar_items(seed_url: str, limit: int) -> list[dict]:
             "url": "https://www.depop.com/products/" + obj["slug"] + "/",
             "image_url": obj["image"],
             "category": obj.get("category") or "",
+            "brand": obj.get("brand") or "",
         })
     return items
 

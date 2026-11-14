@@ -449,6 +449,10 @@ def _clean_item(item: dict) -> dict:
         "price": item.get("price") or "",
         "url": item.get("url") or "",
         "image_url": item.get("image_url") or "",
+        # Label metadata for the cards; empty when the source lacks it.
+        "brand": item.get("brand") or "",
+        "size": item.get("size") or "",
+        "original_price": item.get("original_price") or "",
     }
 
 
