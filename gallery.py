@@ -1,8 +1,11 @@
 """Gallery tab: a scrollable grid of every composed fit card.
 
-Looks in .cache/shots for already-made cards, copies them into
-.cache/gallery, and can compose new cards from listings that already
-have a cutout on disk. Nothing here scrapes Depop or downloads photos.
+Composed cards (new_*.png) remember which listing photos they were built
+from, so when the cutout pipeline changes (CUTOUT_VERSION) or an
+AI-cleaned replacement becomes available, the card is re-composed from
+source instead of serving a stale PNG. Screenshots ingested from
+.cache/shots by earlier versions can't be re-composed; they are shown
+only under "Old screenshots".
 """
 
 from __future__ import annotations
@@ -16,7 +19,16 @@ from pathlib import Path
 import streamlit as st
 from PIL import Image
 
+from ai_clean import enqueue, get_replacement, replacement_path
+from cutout import (
+    CUTOUT_VERSION,
+    cache_path,
+    cached_score,
+    get_cutout,
+    quality_problems,
+)
 from fitcard import compose, flatten, total_price
+from layers import can_layer
 
 ROOT = Path(__file__).resolve().parent
 CACHE_DIR = ROOT / ".cache"
@@ -254,11 +266,12 @@ def _open_cutout(item: dict) -> tuple[Image.Image, bool] | None:
 
 
 def compose_outfit(pieces_items: dict[str, dict]) -> Image.Image | None:
-    """Compose a card from already-cached cutouts. None if a piece is
-    missing or unreadable. Uses fitcard.compose; does not edit it."""
+    """Compose a card through the v3 pipeline (see load_piece). None if a
+    piece can't be loaded at all."""
     pieces: dict[str, tuple[Image.Image, bool] | None] = {}
     for slot, item in pieces_items.items():
-        loaded = _open_cutout(item)
+        url = item.get("image_url") or ""
+        loaded = load_piece(slot, url)[0] if url else _open_cutout(item)
         if loaded is None:
             return None
         pieces[slot] = loaded
@@ -271,6 +284,14 @@ def compose_outfit(pieces_items: dict[str, dict]) -> Image.Image | None:
     return card.convert("RGB")
 
 
+# Slot name in a plan -> cutout cleanup kind.
+SLOT_KIND = {"shoes": "shoes", "bottom": "bottoms"}
+
+
+def piece_kind(slot: str) -> str:
+    return SLOT_KIND.get(slot, "garment")
+
+
 def _item_record(slot: str, item: dict) -> dict:
     return {
         "slot": slot,
@@ -279,7 +300,67 @@ def _item_record(slot: str, item: dict) -> dict:
         "brand": item.get("brand") or "",
         "url": item.get("url") or "",
         "size": item.get("size") or "",
+        "image_url": item.get("image_url") or "",
+        "query": item.get("query") or "",
     }
+
+
+def piece_problems(url: str, kind: str) -> list[str]:
+    """Quality problems of the current cutout of `url`; ["failed"] when no
+    cutout could be made. Never downloads."""
+    if not cache_path(url, kind=kind).exists():
+        return ["failed"]
+    return quality_problems(cached_score(url, kind=kind), kind)
+
+
+def ai_slots_for(items: list[dict]) -> list[str]:
+    """Slots that should show an AI-cleaned replacement right now."""
+    slots = []
+    for item in items:
+        url, slot = item.get("image_url"), item.get("slot")
+        if url and replacement_path(url).exists():
+            slots.append(slot)
+    return sorted(slots)
+
+
+def load_piece(slot: str, url: str) -> tuple[tuple[Image.Image, bool] | None, bool]:
+    """(piece for compose, is_ai) through the v3 pipeline: cutout (downloads
+    and cleans when not cached), quality check, AI-cleaned replacement when
+    the cutout fails and one exists; failing pieces without one are
+    queued for regeneration."""
+    kind = piece_kind(slot)
+    try:
+        piece = get_cutout(url, kind=kind)
+    except Exception:
+        piece = None
+    # A replacement only exists for a photo that was flagged or picked by
+    # hand, so it always wins over the cutout.
+    replacement = get_replacement(url)
+    if replacement is not None:
+        return (replacement, True), True
+    problems = piece_problems(url, kind)
+    if problems:
+        enqueue(url, kind, problems)
+    return piece, False
+
+
+def coherent(pieces: dict[str, dict]) -> dict[str, dict]:
+    """Drop pairings that make no sense: a piece whose own title says it
+    belongs in another slot, and a layer that can't really go over the
+    top under it (layers.can_layer). An unlayerable outer piece is kept
+    as the top by itself."""
+    out = {}
+    for slot, item in pieces.items():
+        own = classify_slot({"title": item.get("title"), "_hint": item.get("_hint")})
+        expected = "top" if slot == "layer" else slot
+        if own is not None and own != expected:
+            continue
+        out[slot] = item
+    if "layer" in out and "top" in out and not can_layer(out["layer"], out["top"]):
+        out["top"] = out.pop("layer")
+    elif "layer" in out and "top" not in out:
+        out["top"] = out.pop("layer")
+    return out
 
 
 def caption_from_meta(meta: dict) -> str:
@@ -411,7 +492,7 @@ def _plan_outfits(grouped: dict[str, list[dict]], count: int = 5) -> list[dict]:
                     "bottom": any_bottom, "shoes": any_shoes,
                     "accessory": accessories,
                 }[slot]
-                item = _take(fallback, used, pred) or _take(fallback, used)
+                item = _take(fallback, used, pred)
             if item is None and slot in required:
                 ok = False
                 break
@@ -452,20 +533,77 @@ def generate_cached_outfits(count: int = 5) -> list[Path]:
     plans = _plan_outfits(grouped, count)
     written: list[Path] = []
     for index, plan in enumerate(plans, start=1):
-        card = compose_outfit(plan["pieces"])
-        if card is None:
-            continue
         dest = GALLERY_DIR / f"new_{index:02d}.png"
         items = [_item_record(slot, item) for slot, item in plan["pieces"].items()]
-        meta = {
-            "source": "cached-compose",
-            "name": plan["name"],
-            "items": items,
-            "total": total_price(items),
-        }
-        _write_card(card, dest, meta)
-        written.append(dest)
+        if write_composed(dest, plan["name"], items):
+            written.append(dest)
     return written
+
+
+def write_composed(dest: Path, name: str, items: list[dict]) -> bool:
+    """Compose `items` (records with slot + image_url) into `dest` and
+    record the cutout version and AI slots it was built with."""
+    pieces = coherent({item["slot"]: item for item in items})
+    card = compose_outfit(pieces)
+    if card is None:
+        return False
+    kept = [dict(item, slot=slot) for slot, item in pieces.items()]
+    meta = {
+        "source": "cached-compose",
+        "name": name,
+        "items": kept,
+        "total": total_price(kept),
+        "cutout_version": CUTOUT_VERSION,
+        "ai_slots": ai_slots_for(kept),
+    }
+    _write_card(card, dest, meta)
+    return True
+
+
+def _recover_image_urls(items: list[dict]) -> list[dict]:
+    """Cards written before v4 stored no photo URL; find it again from the
+    local listing caches by listing URL."""
+    if all(item.get("image_url") for item in items):
+        return items
+    by_url = {i.get("url"): i for i in cached_listings() if i.get("url")}
+    out = []
+    for item in items:
+        found = by_url.get(item.get("url")) or {}
+        merged = dict(item)
+        merged.setdefault("image_url", found.get("image_url") or "")
+        if not merged["image_url"]:
+            merged["image_url"] = found.get("image_url") or ""
+        merged.setdefault("query", found.get("query") or "")
+        out.append(merged)
+    return out
+
+
+def is_old(meta: dict) -> bool:
+    """Ingested screenshots: no listing data, can't be re-composed."""
+    return meta.get("source") != "cached-compose"
+
+
+def is_stale(meta: dict) -> bool:
+    """A composed card built with an older cutout pipeline, or before an
+    AI-cleaned replacement it should now use."""
+    if is_old(meta):
+        return False
+    if meta.get("cutout_version") != CUTOUT_VERSION:
+        return True
+    return sorted(meta.get("ai_slots") or []) != ai_slots_for(meta.get("items") or [])
+
+
+def refresh_stale_cards() -> list[Path]:
+    """Re-compose every stale composed card from its source photos."""
+    done = []
+    for path in sorted(GALLERY_DIR.glob("new_*.png")):
+        meta = _meta_for(path)
+        if not is_stale(meta):
+            continue
+        items = _recover_image_urls(meta.get("items") or [])
+        if write_composed(path, meta.get("name") or path.stem, items):
+            done.append(path)
+    return done
 
 
 def ingest_existing_cards() -> list[Path]:
@@ -534,6 +672,7 @@ def list_gallery_cards() -> list[dict]:
             "path": path,
             "mtime": path.stat().st_mtime,
             "meta": meta,
+            "old": is_old(meta),
             "caption": caption_from_meta(meta) or meta.get("name") or path.stem,
         })
     cards.sort(key=lambda c: c["mtime"], reverse=True)
@@ -568,30 +707,75 @@ def write_contact_sheet(paths: list[Path], dest: Path | None = None) -> Path:
     return dest
 
 
-def render() -> None:
-    """Streamlit Gallery tab: 3-column scrollable grid, newest first."""
-    ingest_existing_cards()
-    cards = list_gallery_cards()
-    st.subheader("Gallery")
-    st.caption(
-        "Every fit card already made, newest first. Scroll the grid."
-    )
-    if not cards:
-        st.info("No fit cards yet. Generate outfits and they will show up here.")
-        return
-    st.caption(f"{len(cards)} cards")
+def _grid(cards: list[dict]) -> None:
     columns = st.columns(3)
     for index, card in enumerate(cards):
         with columns[index % 3]:
             with st.container(border=True):
                 st.image(str(card["path"]), width="stretch")
+                ai = card["meta"].get("ai_slots") or []
+                if ai:
+                    st.caption("AI-cleaned: " + ", ".join(ai))
                 if card["caption"]:
                     st.caption(card["caption"])
 
 
+VIEWER_HEIGHT = 860
+
+
+def viewer_fit(path: Path) -> dict | None:
+    """A composed card as viewer data: its pieces re-loaded through the
+    v3 pipeline (AI-cleaned replacements included) and laid out by
+    fitcard.compose, without the white canvas."""
+    from gallery_viewer import fit_data
+
+    meta = _meta_for(path)
+    pieces = {}
+    for item in meta.get("items") or []:
+        url = item.get("image_url")
+        if not url:
+            continue
+        pieces[item["slot"]] = load_piece(item["slot"], url)[0]
+    return fit_data(meta, pieces, meta.get("ai_slots") or [])
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def _viewer_fit_cached(path: str, mtime: float) -> dict | None:
+    return viewer_fit(Path(path))
+
+
+def render() -> None:
+    """Streamlit Gallery tab: one fit at a time, cutouts on the page
+    background, arrow keys flip fits client-side. Stale composed cards
+    are re-composed first; old screenshots go in an expander."""
+    import streamlit.components.v1 as components
+    from gallery_viewer import viewer_html
+
+    stale = [p for p in GALLERY_DIR.glob("new_*.png") if is_stale(_meta_for(p))]
+    if stale:
+        with st.spinner(f"Re-composing {len(stale)} cards with the current cutouts..."):
+            refresh_stale_cards()
+    cards = list_gallery_cards()
+    current = [c for c in cards if not c["old"]]
+    old = [c for c in cards if c["old"]]
+    if not current and not old:
+        st.info("No fit cards yet. Generate outfits and they will show up here.")
+        return
+    fits = []
+    for card in sorted(current, key=lambda c: c["path"].name):
+        fit = _viewer_fit_cached(str(card["path"]), card["mtime"])
+        if fit:
+            fits.append(fit)
+    components.html(viewer_html(fits, VIEWER_HEIGHT), height=VIEWER_HEIGHT + 8)
+    if old:
+        with st.expander(f"Old screenshots ({len(old)}), made before v3 and not re-composable"):
+            _grid(old)
+
+
 if __name__ == "__main__":
-    ingest_existing_cards()
-    new_paths = generate_cached_outfits(5)
+    refreshed = refresh_stale_cards()
+    print(f"refreshed={len(refreshed)}")
+    new_paths = sorted(GALLERY_DIR.glob("new_*.png")) or generate_cached_outfits(5)
     sheet = write_contact_sheet(new_paths)
     print(f"new_cards={len(new_paths)}")
     for path in new_paths:

@@ -435,7 +435,11 @@ def score_mask(keep: np.ndarray, rgb: np.ndarray | None, kind: str = "garment") 
         loose_skin = (skin_pixels(rgb, keep, touch_frame=False) & apart).sum() / keep.sum()
         if tall and loose_skin > 0.01:
             worn = 2 * WORN_DELTA_E
+    hanger = hanger_score(keep, rgb) if kind == "garment" else 0.0
+    on_box = box_score(keep) if kind == "shoes" else 0.0
     return {
+        "hanger": hanger,
+        "box": on_box,
         "worn": round(worn, 1),
         "ragged": round(_perimeter(keep) / max(_perimeter(hull), 1), 3),
         "skin": round(skin, 4),
@@ -446,6 +450,90 @@ def score_mask(keep: np.ndarray, rgb: np.ndarray | None, kind: str = "garment") 
 
 
 SKIN_APART_DELTA_E = 15.0
+def _row_extents(keep: np.ndarray):
+    rows = np.nonzero(keep.any(axis=1))[0]
+    left = np.argmax(keep, axis=1)
+    right = keep.shape[1] - 1 - np.argmax(keep[:, ::-1], axis=1)
+    return rows, left, right
+
+
+def hanger_score(keep: np.ndarray, rgb: np.ndarray | None) -> float:
+    """1.0 when the top of a garment cutout is a hanger: a narrow hook
+    sticking up above the shoulders, or a wide, thin, wood-coloured bar
+    at the very top that differs from the garment."""
+    rows, left, right = _row_extents(keep)
+    if rows.size < 20:
+        return 0.0
+    y0, y1 = rows[0], rows[-1]
+    height = y1 - y0 + 1
+    widths = keep.sum(axis=1)
+    max_width = widths[rows].max()
+    # Hook: the first few percent of the piece is a thin stalk.
+    top = widths[y0:y0 + max(3, int(HANGER_HOOK_ROWS * height))]
+    if top.size and np.all(top < HANGER_HOOK_WIDTH * max_width):
+        return 1.0
+    if rgb is None:
+        return 0.0
+    lab = _lab(rgb)
+    own = np.median(lab[keep], axis=0)
+    wood = (
+        keep
+        & (lab[..., 0] > 40) & (lab[..., 1] > 2) & (lab[..., 1] < 30)
+        & (lab[..., 2] > 18)
+        & (np.linalg.norm(lab - own, axis=-1) > HANGER_DELTA_E)
+    )
+    band = np.zeros_like(keep)
+    band[y0:y0 + int(0.3 * height)] = True
+    wood = ndimage.binary_opening(wood & band, iterations=2)
+    labels, count = ndimage.label(wood)
+    for index in range(1, count + 1):
+        blob = labels == index
+        ys, xs = np.nonzero(blob)
+        w, h = np.ptp(xs) + 1, np.ptp(ys) + 1
+        if (
+            blob.sum() >= HANGER_MIN_AREA * keep.sum()
+            and w >= HANGER_BAR_WIDTH * max_width
+            and w >= 2.0 * h
+            and ys.min() <= y0 + 0.08 * height
+        ):
+            return 1.0
+    return 0.0
+
+
+def box_score(keep: np.ndarray) -> float:
+    """For shoes: share of the cutout's height that is a box or paper
+    sheet under them: solid rows at the bottom whose left and right
+    edges are straight lines. Soles curve; boxes don't."""
+    rows, left, right = _row_extents(keep)
+    if rows.size < 20:
+        return 0.0
+    y0, y1 = rows[0], rows[-1]
+    height = y1 - y0 + 1
+    widths = keep.sum(axis=1)
+    max_width = widths[rows].max()
+    span = right - left + 1
+    solid = (widths >= BOX_SOLID_FILL * span) & (span >= BOX_SOLID_WIDTH * max_width)
+    run = 0
+    for y in range(y1, y0 - 1, -1):
+        if not solid[y]:
+            # allow a ragged last few rows (soft mask edge)
+            if run == 0 and y1 - y < 0.02 * height:
+                continue
+            break
+        run += 1
+    if run < BOX_MIN_RUN * height:
+        return 0.0
+    ys = np.arange(y1 - run + 1, y1 + 1)
+    ys = ys[solid[ys]]
+    straight = True
+    for edge in (left[ys], right[ys]):
+        coef = np.polyfit(ys, edge, 1)
+        resid = np.abs(edge - np.polyval(coef, ys))
+        if np.percentile(resid, 90) > BOX_EDGE_RESID * max_width:
+            straight = False
+    return round(run / height, 3) if straight else 0.0
+
+
 def _worn_score(keep: np.ndarray, rgb: np.ndarray) -> float:
     """For bottoms: how differently coloured the top band of the piece is
     from its middle. A model photo keeps the shirt above the trousers; a
@@ -469,8 +557,19 @@ def _worn_score(keep: np.ndarray, rgb: np.ndarray) -> float:
 
 
 WORN_DELTA_E = 30.0
+HANGER_HOOK_ROWS = 0.04
+HANGER_HOOK_WIDTH = 0.08
+HANGER_DELTA_E = 20.0
+HANGER_MIN_AREA = 0.01
+HANGER_BAR_WIDTH = 0.3
+BOX_SOLID_FILL = 0.97
+BOX_SOLID_WIDTH = 0.45
+BOX_MIN_RUN = 0.06
+BOX_EDGE_RESID = 0.015
 SHOES_TALL = 1.6
-QUALITY_LIMITS = {"worn": WORN_DELTA_E, "ragged": 1.85, "skin": 0.02, "holes": 0.08, "cropped": 0.5}
+# hanger/box are scored and saved but not acted on until tuned on lab
+# photos: an untuned limit would queue AI cleaning for half the closet.
+QUALITY_LIMITS = {"hanger": float("inf"), "box": float("inf"), "worn": WORN_DELTA_E, "ragged": 1.85, "skin": 0.02, "holes": 0.08, "cropped": 0.5}
 QUALITY_MIN_AREA = 0.04
 
 
