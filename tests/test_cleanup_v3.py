@@ -39,6 +39,13 @@ class FloorWedgeTest(unittest.TestCase):
         self.assertFalse(floor[200, 80])          # leg
         self.assertFalse(floor[60, 120])          # seat
 
+    def test_wedge_open_to_the_photo_edge_is_dropped(self):
+        rgb, mask = pants_on_floor()
+        rgb, mask = rgb[:280], mask[:280]          # legs run off the photo
+        floor = cutout.floor_pixels(rgb, mask)
+        self.assertTrue(floor[270, 120])
+        self.assertFalse(floor[200, 80])
+
     def test_floor_coloured_garment_is_left_alone(self):
         rgb = np.full((300, 240, 3), FLOOR, dtype=np.uint8)
         mask = np.zeros((300, 240), dtype=bool)
@@ -87,6 +94,19 @@ class TagTest(unittest.TestCase):
         out, _ = cutout.cleanup_with_score(raw, "garment", Image.fromarray(rgb))
         r, g, b, _ = out.getpixel((195 - 30, 220 - 30))
         self.assertLess(r, 120)                   # navy now, not kraft
+
+
+    def test_tag_on_the_hem_at_the_photo_edge_is_painted_over(self):
+        rgb = np.full((300, 300, 3), (235, 235, 235), dtype=np.uint8)
+        rgb[30:300, 30:270] = NAVY                 # jacket runs off the bottom
+        rgb[255:300, 200:235] = (200, 170, 120)    # tag lying on the hem
+        alpha = np.zeros((300, 300), dtype=np.uint8)
+        alpha[30:300, 30:270] = 255
+        raw = Image.fromarray(np.dstack([rgb, alpha]), "RGBA")
+        out, _ = cutout.cleanup_with_score(raw, "garment", Image.fromarray(rgb))
+        r, g, b, a = out.getpixel((217 - 30, 285 - 30))
+        self.assertEqual(a, 255)                   # no notch
+        self.assertLess(r, 120)                    # navy, not kraft
 
 
 class QualityScoreTest(unittest.TestCase):

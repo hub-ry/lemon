@@ -40,7 +40,7 @@ BOX_MIN_ROWS = 0.10
 FLOOR_DELTA_E = 12.0
 # ...and only when it is also far from the garment's own colour.
 FLOOR_GARMENT_DELTA_E = 18.0
-FLOOR_MIN_AREA = 0.002
+FLOOR_MIN_AREA = 0.0008
 BORDER_RING = 0.05
 # Box residue: pixels this close to the cut box's colour just above the
 # cut are leftover lid.
@@ -284,25 +284,22 @@ def floor_pixels(original: np.ndarray, keep: np.ndarray) -> np.ndarray:
     )
     if not candidate.any():
         return candidate
-    outside_edge = ndimage.binary_dilation(~keep, iterations=2) & keep
+    # The photo frame counts as outside too: a wedge between legs that run
+    # off the bottom of the photo opens onto the frame, not onto the mask.
+    outside = np.pad(~keep, 1, constant_values=True)
+    outside_edge = ndimage.binary_dilation(outside, iterations=2)[1:-1, 1:-1] & keep
     floor = _touching(candidate, outside_edge)
     labels, count = ndimage.label(floor)
     if count == 0:
         return floor
     sizes = ndimage.sum(floor, labels, range(1, count + 1))
-    from skimage.morphology import convex_hull_image
-
     # A floor wedge is one or two solid blobs. Many ragged fragments mean
     # the garment itself shares the floor's colours (camo, grey on grey),
     # so leave it alone.
     order = [i for i in np.argsort(-sizes) if sizes[i] >= FLOOR_MIN_AREA * keep.sum()]
     if len(order) > 3:
         return np.zeros_like(keep)
-    floor = np.zeros_like(keep)
-    for i in order:
-        blob = labels == i + 1
-        if sizes[i] / max(convex_hull_image(blob).sum(), 1) >= 0.7:
-            floor |= blob
+    floor = np.isin(labels, np.asarray(order, dtype=int) + 1)
     # Never eat most of the piece: then the garment *is* floor-coloured.
     if floor.sum() > 0.25 * keep.sum():
         return np.zeros_like(keep)
@@ -523,7 +520,12 @@ def cleanup_with_score(
             if tags.any():
                 # Tag parts over the garment get painted over with the
                 # garment around them; parts hanging off it are dropped.
-                inside = tags & ndimage.binary_fill_holes(keep & ~tags)
+                # "Over" means inside the garment's convex outline, so a
+                # tag lying on the hem at the photo edge is painted over
+                # instead of leaving a white notch.
+                from skimage.morphology import convex_hull_image
+
+                inside = tags & convex_hull_image(keep & ~tags)
                 if inside.any():
                     rgba = _inpaint(rgba, inside)
                 keep = keep & ~(tags & ~inside)
