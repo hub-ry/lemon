@@ -832,8 +832,8 @@ def main() -> None:
     )
     st.html(CARD_CSS)
 
-    closet_tab, generator_tab, fits_tab = st.tabs(
-        ["Closet", "Outfit generator", "Fits"]
+    closet_tab, generator_tab, fits_tab, gallery_tab = st.tabs(
+        ["Closet", "Outfit generator", "Fits", "Gallery"]
     )
     with closet_tab:
         render_closet_tab()
@@ -841,6 +841,9 @@ def main() -> None:
         render_outfits()
     with fits_tab:
         render_fits_tab()
+    with gallery_tab:
+        import gallery
+        gallery.render()
 
 
 if __name__ == "__main__":
