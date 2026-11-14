@@ -167,6 +167,19 @@ def _close_browser(browser) -> None:
         pass
 
 
+def reset_browser() -> None:
+    """Drop the cached browser and Playwright runtime after a crash."""
+    try:
+        _close_browser(get_healthy_browser())
+    except Exception:
+        pass
+    try:
+        _playwright().stop()
+    except Exception:
+        pass
+    st.cache_resource.clear()
+
+
 def _scrape_with_browser(browser, query: str, expand: bool = True) -> list[dict]:
     """Scrape up to NUM_LISTINGS unique listings across expanded queries.
 
@@ -258,16 +271,11 @@ def scrape_once(query: str, expand: bool = True) -> list[dict]:
         except PlaywrightError:
             # Close the dead instance, wipe every cached Playwright
             # resource, and retry once with a brand new browser.
-            _close_browser(get_healthy_browser())
-            st.cache_resource.clear()
+            reset_browser()
             return _scrape_query(get_healthy_browser(), query, expand)
 
 
-@st.cache_data(ttl=3600)
-def similar_items(seed_url: str, limit: int = 24) -> list[dict]:
-    """Depop's own 'more like this' feed for one listing, mapped to the
-    standard listing dict. The API rejects out-of-browser callers, so the
-    fetch runs inside a live product page."""
+def _similar_items(seed_url: str, limit: int) -> list[dict]:
     browser = get_healthy_browser()
     page = browser.new_page(
         user_agent=random.choice(USER_AGENTS),
@@ -302,10 +310,11 @@ def similar_items(seed_url: str, limit: int = 24) -> list[dict]:
             .replace("__LIMIT__", str(limit))
         )
         raw = page.evaluate(script)
-    except PlaywrightError:
-        return []
     finally:
-        page.close()
+        try:
+            page.close()
+        except Exception:
+            pass
 
     items = []
     for obj in raw:
@@ -320,6 +329,19 @@ def similar_items(seed_url: str, limit: int = 24) -> list[dict]:
             "category": obj.get("category") or "",
         })
     return items
+
+
+@st.cache_data(ttl=3600)
+def similar_items(seed_url: str, limit: int = 24) -> list[dict]:
+    """Depop's own 'more like this' feed for one listing, mapped to the
+    standard listing dict. The API rejects out-of-browser callers, so the
+    fetch runs inside a live product page."""
+    try:
+        return _similar_items(seed_url, limit)
+    except PlaywrightError:
+        # A dead cached browser should not poison the closet build.
+        reset_browser()
+        return _similar_items(seed_url, limit)
 
 
 @st.cache_data(ttl=3600)

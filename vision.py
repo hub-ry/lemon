@@ -101,7 +101,7 @@ def _store(url: str, style: str, score: int, reason: str) -> None:
         )
 
 
-def _image_data_url(url: str) -> str:
+def image_data_url(url: str) -> str:
     """Download and inline the image; API servers cannot always reach CDNs."""
     if url in _DATA_URL_CACHE:
         return _DATA_URL_CACHE[url]
@@ -182,7 +182,7 @@ def score_item_for_style(image_url: str, style: str) -> dict | None:
     if cached is not None:
         return cached
     try:
-        data_url = _image_data_url(image_url)
+        data_url = image_data_url(image_url)
     except requests.RequestException:
         return None
     prompt = SCORE_PROMPT.format(style=style)
@@ -219,7 +219,7 @@ def score_outfit(outfit: dict, style: str) -> dict | None:
     for url in urls:
         try:
             content.append(
-                {"type": "image_url", "image_url": {"url": _image_data_url(url)}}
+                {"type": "image_url", "image_url": {"url": image_data_url(url)}}
             )
         except requests.RequestException:
             return None

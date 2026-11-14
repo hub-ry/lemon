@@ -27,6 +27,16 @@ def _connect() -> sqlite3.Connection:
         "image_url TEXT, "
         "timestamp TEXT NOT NULL DEFAULT (datetime('now')))"
     )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS closets ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "source_url TEXT NOT NULL UNIQUE, "
+        "source_type TEXT NOT NULL, "
+        "title TEXT NOT NULL, "
+        "image_url TEXT, "
+        "payload TEXT NOT NULL, "
+        "timestamp TEXT NOT NULL DEFAULT (datetime('now')))"
+    )
     return conn
 
 
@@ -109,3 +119,54 @@ def load_saved_items() -> list[dict]:
         }
         for item_id, title, price, image_url, timestamp in rows
     ]
+
+
+def save_closet(closet: dict) -> None:
+    """Upsert a built closet, keyed by its source link."""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO closets "
+            "(source_url, source_type, title, image_url, payload) "
+            "VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(source_url) DO UPDATE SET "
+            "source_type = excluded.source_type, title = excluded.title, "
+            "image_url = excluded.image_url, payload = excluded.payload, "
+            "timestamp = datetime('now')",
+            (
+                closet["source_url"],
+                closet["source_type"],
+                closet["title"],
+                closet.get("image_url"),
+                json.dumps(closet),
+            ),
+        )
+
+
+def load_closets() -> list[dict]:
+    """Return saved closets newest first, with the decoded payload."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT id, source_url, source_type, title, image_url, payload, "
+            "timestamp FROM closets ORDER BY timestamp DESC"
+        ).fetchall()
+    closets = []
+    for closet_id, source_url, source_type, title, image_url, payload, stamp in rows:
+        try:
+            decoded = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+        closets.append({
+            "id": closet_id,
+            "source_url": source_url,
+            "source_type": source_type,
+            "title": title,
+            "image_url": image_url,
+            "timestamp": stamp,
+            "closet": decoded,
+        })
+    return closets
+
+
+def delete_closet(closet_id: int) -> None:
+    with _connect() as conn:
+        conn.execute("DELETE FROM closets WHERE id = ?", (closet_id,))
