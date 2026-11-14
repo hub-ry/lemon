@@ -12,7 +12,6 @@ from aigen import (
     ordered_pieces,
 )
 from closet import build_closet
-from layers import assign_layers
 from ai_clean import enqueue, get_replacement, replacement_path
 from cutout import cache_path, cached_score, get_cutouts, quality_problems
 from fitcard import (
@@ -28,15 +27,19 @@ from outfit import (
     outfit_candidates_from_styles,
 )
 from pinterest import analyze_board_images, get_board_image_urls
+from gallery import ingest_generated_outfits
 from profile import (
     delete_closet,
     load_closets,
+    load_size_profile,
     load_user_preferences,
     save_closet,
     save_item,
     save_preference,
+    save_size_profile,
     save_user_preferences,
 )
+from sizing import parse_shoe_size
 
 GENDER_OPTIONS = ["Men", "Women", "Unisex"]
 STYLE_OPTIONS = [
@@ -403,10 +406,16 @@ def render_fit_card(index: int, outfit: dict) -> None:
                 '<span class="fit-layered">Layered · hover to split</span>'
                 if "layer" in outfit["outfit"] else ""
             )
-            st.html(
-                f'<div class="fit-head"><span>Fit {index + 1:02d}{layered}</span>'
-                f"{total_html}</div>"
+            formula = html.escape(outfit.get("formula") or "")
+            formula_html = (
+                f'<span class="fit-layered">{formula}</span>' if formula else ""
             )
+            st.html(
+                f'<div class="fit-head"><span>Fit {index + 1:02d}{layered}'
+                f"{formula_html}</span>{total_html}</div>"
+            )
+            if outfit.get("price_warning"):
+                st.warning(outfit["price_warning"])
             cleaned = set(ai_cleaned_slots(outfit))
             for category, item in outfit["outfit"].items():
                 st.html(piece_label_html(category, item, category in cleaned))
@@ -618,6 +627,28 @@ def render_outfits() -> None:
         index=GENDER_OPTIONS.index(default_gender),
         horizontal=True,
     )
+    size_profile = load_size_profile()
+    tops = "/".join(size_profile["top_sizes"])
+    st.caption(
+        f"Size filter: tops {tops}, pants {size_profile['pant_waist']}/"
+        f"{size_profile['pant_length']} (waist 33–35 accepted). "
+        "Unknown sizes stay in play with a small penalty."
+    )
+    shoe_in = st.text_input(
+        "Your shoe size (US)",
+        value=(
+            "" if size_profile["shoe_size"] is None
+            else f"{size_profile['shoe_size']:g}"
+        ),
+        placeholder="Optional — leave blank to skip a shoe-size filter",
+    )
+    parsed_shoe = parse_shoe_size(shoe_in) if shoe_in.strip() else None
+    if shoe_in.strip() and parsed_shoe is None:
+        st.caption("Couldn't read that size. Try a number like 11 or 11.5.")
+    elif not shoe_in.strip() and size_profile["shoe_size"] is not None:
+        save_size_profile(clear_shoe=True)
+    elif parsed_shoe is not None and parsed_shoe != size_profile["shoe_size"]:
+        save_size_profile(shoe_size=parsed_shoe)
     input_method = st.radio(
         "Input Method",
         ["Preset Styles", "Pinterest Board"],
@@ -735,25 +766,26 @@ def render_outfits() -> None:
                 st.rerun()
             else:
                 st.session_state["exhausted"] = False
-                # Pair each top with a real outer layer (or an inner top
-                # under a jacket) from the same pool for layered fit cards.
-                assign_layers(
-                    outfits,
-                    st.session_state["pool"].get("top", []),
-                    st.session_state["seen_urls"],
-                )
                 st.session_state["outfits"] = outfits
 
     outfits = st.session_state.get("outfits")
     if outfits:
         st.subheader("Your outfits")
         prepare_cutouts(outfits)
+        added = ingest_generated_outfits(
+            outfits, st.session_state.get("keywords") or styles
+        )
+        if added:
+            st.caption(
+                f"Added {len(added)} fit(s) to the Gallery. "
+                "Open that tab to vote thumbs up or down."
+            )
         with st.container(height=900):
             for index, outfit in enumerate(outfits):
                 render_fit_card(index, outfit)
 
     if st.session_state.get("exhausted"):
-        st.info("You've seen all available outfits for this search.")
+        st.info("No more outfits passed the size and stylist filters for this search.")
 
 
 def render_fits_tab() -> None:

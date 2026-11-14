@@ -45,9 +45,12 @@ class ViewerHtmlTest(unittest.TestCase):
         fits = [{"name": "</script><b>", "total": "", "pieces": [], "items": [], "layered": False}]
         html = viewer_html(fits, 700)
         self.assertNotIn("</script><b>", html)
-        data = re.search(r"const FITS = (.*);\n", html).group(1)
+        data = re.search(r"let FITS = (.*);\n", html).group(1)
         self.assertEqual(json.loads(data.replace("<\\/", "</"))[0]["name"], "</script><b>")
         self.assertIn("ArrowRight", html)
+        self.assertIn("ArrowUp", html)
+        self.assertIn("ArrowDown", html)
+        self.assertIn("👍", html)
         self.assertNotIn("__HEIGHT__", html)
 
 

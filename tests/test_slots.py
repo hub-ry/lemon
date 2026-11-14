@@ -1,0 +1,73 @@
+"""Listing slots come from title/category, never the search query."""
+
+import unittest
+
+from slots import classify_keyword, classify_slot, garment_kind
+
+
+class SlotTest(unittest.TestCase):
+    def test_plural_and_synonym_vocab(self):
+        cases = {
+            "Brooks brothers men's grey tailored jackets": "top",
+            "Chaps men's black jumper": "top",
+            "Ralph lauren men's navy sweatshirt": "top",
+            "Barbour men's black gilet": "top",
+            "Florsheim men's black oxfords": "shoes",
+            "Florsheim men's preloved brown brogues": "shoes",
+            "G.h. bass men's burgundy loafers": "shoes",
+            "Harris tweed men's grey and brown tailored jackets": "top",
+        }
+        for title, slot in cases.items():
+            self.assertEqual(classify_slot({"title": title}), slot, title)
+
+    def test_polo_loafers_are_shoes_not_tops(self):
+        title = "Polo ralph lauren men's vintage designer brown preppy retro loafers"
+        self.assertEqual(classify_slot({"title": title}), "shoes")
+        self.assertEqual(garment_kind({"title": title}), "loafer")
+
+    def test_nike_blazer_low_is_shoes(self):
+        title = "Off-White Nike blazer Low sneakers"
+        self.assertEqual(classify_slot({"title": title}), "shoes")
+        self.assertEqual(garment_kind({"title": title}), "sneaker")
+
+    def test_query_does_not_classify_a_blazer_as_shoes(self):
+        item = {
+            "title": "Brooks brothers men's grey and brown tailored jackets",
+            "query": "men's dark academia loafers",
+        }
+        self.assertEqual(classify_slot(item), "top")
+        self.assertEqual(garment_kind(item), "blazer")
+
+    def test_category_can_slot_when_title_is_thin(self):
+        self.assertEqual(
+            classify_slot({"title": "Men's grey", "category": "Blazers"}),
+            "top",
+        )
+
+    def test_search_query_planner_still_routes_keywords(self):
+        self.assertEqual(classify_keyword("dark academia loafers"), "shoes")
+        self.assertEqual(classify_keyword("baggy cargo pants"), "bottom")
+        self.assertEqual(classify_keyword("streetwear puffer jacket"), "top")
+
+
+class KindTest(unittest.TestCase):
+    def test_kinds(self):
+        self.assertEqual(garment_kind("Pendleton flannel shirt"), "overshirt")
+        self.assertEqual(garment_kind("Hanes men's white t-shirt"), "tee")
+        self.assertEqual(garment_kind("Dockers men's brown trousers"), "trouser")
+        self.assertEqual(garment_kind("Levi's 501 jeans"), "jean")
+        self.assertEqual(garment_kind("New balance men's trainers"), "sneaker")
+        # oxford shoes vs oxford shirt
+        self.assertEqual(garment_kind("Florsheim men's black oxfords"), "oxford")
+        self.assertEqual(garment_kind("Brooks brothers oxford button down"), "dress_shirt")
+
+    def test_boho_shirt_is_not_a_dress_shirt(self):
+        item = {
+            "title": "Men's vintage brown retro boho indie shirt",
+            "query": "men's dark academia button up shirt",
+        }
+        self.assertIsNone(garment_kind(item))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -29,13 +29,13 @@ def _item(title: str, url: str, slot: str, query: str, style: str) -> dict:
 
 
 class PlannedJobsTest(unittest.TestCase):
-    def test_dark_academia_streetwear_men_is_seventeen_queries(self):
+    def test_dark_academia_streetwear_men_includes_both_brand_lists(self):
         jobs = planned_search_jobs("Men", ["Dark Academia", "Streetwear"])
-        self.assertEqual(len(jobs), 17)
         style_jobs = [job for job in jobs if job["kind"] == "style"]
         brand_jobs = [job for job in jobs if job["kind"] == "brand"]
         self.assertEqual(len(style_jobs), 10)
-        self.assertEqual(len(brand_jobs), 7)
+        self.assertEqual(len(brand_jobs), 12)  # 7 DA + 5 Streetwear
+        self.assertEqual(len(jobs), 22)
         self.assertTrue(all(job["query"].startswith("men's ") for job in jobs))
         self.assertTrue(all(job["expand"] for job in style_jobs))
         self.assertTrue(all(not job["expand"] for job in brand_jobs))
@@ -48,10 +48,17 @@ class OutfitProgressTest(unittest.TestCase):
     def test_progress_callback_and_no_live_search(self):
         jobs = planned_search_jobs("Men", ["Streetwear"])
         batches = []
+        titles = {
+            "top": "black cotton shirt",
+            "bottom": "black cotton jeans",
+            "shoes": "black leather shoes",
+            "brand": "black cotton jacket",
+        }
         for job in jobs:
             slot = job["slot"]
+            title = titles.get(slot, "black cotton shirt")
             batches.append([
-                _item(f"{slot} piece {i} cotton", f"https://www.depop.com/products/{job['query']}-{i}/",
+                _item(f"{title} {i}", f"https://www.depop.com/products/{job['query']}-{i}/",
                       slot, job["query"], job["style"])
                 for i in range(4)
             ])
@@ -69,7 +76,7 @@ class OutfitProgressTest(unittest.TestCase):
             )
 
         fallback.assert_not_called()
-        self.assertTrue(any("Planning 5 Depop searches" in msg for msg in progress))
+        self.assertTrue(any("Planning 10 Depop searches" in msg for msg in progress))
         self.assertTrue(any("similar" in msg.lower() for msg in progress))
         self.assertTrue(any("vision" in msg.lower() for msg in progress))
         self.assertGreaterEqual(len(pool["top"]), 3)

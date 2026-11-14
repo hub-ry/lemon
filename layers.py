@@ -1,8 +1,8 @@
 """Which tops can be layered, and how.
 
-Every top is classified into a garment kind from its title, its Depop
-category, the search query that found it, and the vision reason when
-one exists. Only pairs people actually wear are allowed:
+Every top is classified into a garment kind from its title and Depop
+category only — never the search query. Only pairs people actually
+wear are allowed:
 
 - blazer / suit jacket over a dress shirt
 - long coat (overcoat, topcoat, trench) over a blazer, dress shirt or knit
@@ -15,45 +15,7 @@ inner layer, and a garment we cannot classify is never layered.
 
 import re
 
-# Checked in order; the first kind with a matching pattern wins, so the
-# specific outerwear words come before the generic ones.
-KIND_PATTERNS: list[tuple[str, str]] = [
-    ("closed_outer", r"puffer|nuptse|down jacket|parka|anorak|windbreaker|"
-                     r"fleece|hoodie|hooded|sweatshirt|crewneck sweatshirt|"
-                     r"quarter[- ]zip|1/4 zip|zip[- ]up|track ?jacket|"
-                     r"bomber|varsity|rain ?jacket|shell jacket|softshell|"
-                     r"gilet|puffy|insulated|ski jacket|coach(es)? jacket"),
-    ("long_coat", r"overcoat|over coat|topcoat|top coat|trench|car coat|"
-                  r"chesterfield|duster|long coat|longline coat|wool coat|"
-                  r"camel coat|mac coat|maxi coat"),
-    ("blazer", r"blazer|sport ?coat|suit jacket|tailored jacket|"
-               r"(?<!track)(?<!swim)(?<!jump)(?<!tracksuit )\bsuit\b|tuxedo|"
-               r"dinner jacket"),
-    ("overshirt", r"flannel|plaid|tartan|check(ed)? shirt|camp collar|"
-                  r"camp shirt|bowling|hawaiian|aloha|denim shirt|chambray|"
-                  r"western shirt|overshirt|shacket|shirt jacket|work shirt|"
-                  r"cuban collar"),
-    ("open_jacket", r"denim jacket|jean jacket|trucker|chore|work jacket|"
-                    r"barn jacket|harrington|leather jacket|suede jacket"),
-    ("knit", r"sweater|jumper|cardigan|knit|turtleneck|roll ?neck|"
-             r"mock ?neck|pullover"),
-    ("dress_shirt", r"dress shirt|oxford|button[- ]?down|button[- ]?up|"
-                    r"formal shirt|poplin|pinstripe|french cuff"),
-    ("tee", r"t-shirt|tshirt|\btee\b|tees\b"),
-]
-_COMPILED = [(kind, re.compile(pattern)) for kind, pattern in KIND_PATTERNS]
-
-# Depop's aria-label titles are often generic ("men's multi colour
-# shirt" can be a camo raglan tee), so a bare "shirt" counts only as a
-# dress shirt, and only when it is a plain white or light-blue one.
-PLAIN_SHIRT_RE = re.compile(r"\bshirt\b")
-DRESSY_RE = re.compile(r"^[^,]*\b(white|light blue|blue and white)\b(?: and \w+)? shirt\b")
-# Anything that is not a top at all never layers (e.g. "Nike Blazer Low").
-NOT_A_TOP_RE = re.compile(r"sneaker|trainer|shoe|boot|loafer|\blow\b|\bmid\b|"
-                          r"jeans|trousers|pants|shorts|skirt|\bbag\b|hat|cap\b")
-PLAIN_TEE_RE = re.compile(r"plain|blank|basic|white|black|grey|gray|"
-                          r"cream|navy|essential|pocket")
-GRAPHIC_RE = re.compile(r"graphic|band|tour|print|logo|vintage tee")
+from slots import TOP_KINDS, classify_slot, garment_kind
 
 # outer kind -> inner kinds it can be worn over
 PAIRS: dict[str, tuple[str, ...]] = {
@@ -74,26 +36,26 @@ OPEN_STYLE = {
 }
 
 
-def _text(item: dict) -> str:
-    parts = (item.get("title"), item.get("category"), item.get("query"),
-             item.get("vision_reason"))
-    return " ".join(p for p in parts if p).lower()
-
 
 def classify(item: dict) -> str | None:
-    """Garment kind for a top, or None when it can't be told."""
-    title = (item.get("title") or "").lower()
-    text = _text(item)
-    if NOT_A_TOP_RE.search(title):
+    """Garment kind for a top, or None when it can't be told.
+
+    Uses the listing title and Depop category only — never the search
+    query or a vision caption. A boho shirt is not a dress shirt just
+    because it was found by a "button up shirt" search.
+    """
+    slot = classify_slot(item)
+    if slot is not None and slot != "top":
         return None
-    # The listing's own words beat the query that found it.
-    for source in (title, text):
-        for kind, pattern in _COMPILED:
-            if pattern.search(source):
-                return kind
-    if PLAIN_SHIRT_RE.search(title) and DRESSY_RE.search(title):
-        return "dress_shirt"
+    kind = garment_kind(item)
+    if kind in TOP_KINDS:
+        return kind
     return None
+
+
+PLAIN_TEE_RE = re.compile(r"plain|blank|basic|white|black|grey|gray|"
+                          r"cream|navy|essential|pocket")
+GRAPHIC_RE = re.compile(r"graphic|band|tour|print|logo|vintage tee")
 
 
 def is_plain_tee(item: dict) -> bool:

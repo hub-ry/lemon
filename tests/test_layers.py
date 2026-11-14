@@ -28,22 +28,25 @@ class ClassifyTest(unittest.TestCase):
         for title, kind in cases.items():
             self.assertEqual(classify(top(title)), kind, title)
 
-    def test_title_beats_query_and_query_breaks_ties(self):
+    def test_query_is_ignored_and_generic_titles_stay_unclassified(self):
         puffer = top("The north face men's black jacket",
                      query="men's streetwear puffer jacket")
-        self.assertEqual(classify(puffer), "closed_outer")
+        # No "puffer" in the title, so the search query must not classify it.
+        self.assertIsNone(classify(puffer))
         coat = top("Men's preloved black coat", query="men's long wool overcoat")
-        self.assertEqual(classify(coat), "long_coat")
+        self.assertIsNone(classify(coat))
         self.assertIsNone(classify(top("Men's black jacket")))
-        # Generic Depop titles stay unclassified rather than guessed.
         self.assertIsNone(classify(top("Men's multi colour shirt")))
         self.assertIsNone(classify(top("Off-White Nike blazer Low sneakers")))
+        # A boho shirt found by a "button up" search is not a dress shirt.
+        boho = top("Men's vintage brown retro boho indie shirt",
+                   query="men's dark academia button up shirt")
+        self.assertIsNone(classify(boho))
 
-    def test_category_and_vision_count(self):
+    def test_category_counts_and_vision_does_not(self):
         self.assertEqual(classify(top("Men's grey", category="Blazers")), "blazer")
-        self.assertEqual(
+        self.assertIsNone(
             classify(top("Men's navy jacket", vision_reason="classic peacoat wool overcoat")),
-            "long_coat",
         )
 
     def test_plain_tee(self):

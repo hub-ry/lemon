@@ -1,13 +1,18 @@
 """Assemble a three-piece outfit by picking the best-scoring listing from
 each of three dynamically built Depop searches."""
 
+import itertools
 import json
 import random
 import re
 import time
 
 from search import last_batch_stats, search_listings, search_listings_many, similar_items
-from style_data import style_brands
+from style_data import formulas_for, style_brands
+from slots import classify_keyword, classify_slot, garment_kind
+from layers import can_layer, assign_layers
+from principles import outfit_features, passes, price_warning
+from sizing import outfit_size_penalty, size_penalty, slot_fit
 from vision import (
     VISION_OUTFIT_BUDGET,
     VISION_RERANK_BUDGET,
@@ -234,6 +239,76 @@ def _sample_outfits(
     return outfits
 
 
+# How many matching items per slot a formula will try.
+FORMULA_WINDOW = 8
+
+
+def _item_fits_spec(item: dict, slot: str, spec: dict) -> bool:
+    """Kind + hard size check for one formula slot."""
+    expected = "top" if slot == "layer" else slot
+    actual = _listing_slot(item)
+    if actual != expected:
+        return False
+    kinds = spec.get("kinds") or ()
+    if kinds and garment_kind(item) not in kinds:
+        return False
+    if size_penalty(item, slot) is None:
+        return False
+    return True
+
+
+def _ranked_matches(pool: list[dict], slot: str, spec: dict, used: set[str]) -> list[dict]:
+    scored = []
+    for item in pool:
+        url = item.get("url")
+        if not url or url in used:
+            continue
+        if not _item_fits_spec(item, slot, spec):
+            continue
+        penalty = size_penalty(item, slot) or 0
+        vision = -int(item.get("vision_score") or 0)
+        scored.append((penalty, vision, item))
+    scored.sort(key=lambda row: (row[0], row[1]))
+    return [item for _, _, item in scored[:FORMULA_WINDOW]]
+
+
+def _combo_hash(pieces: dict) -> tuple[str, ...]:
+    return tuple(sorted(item["url"] for item in pieces.values()))
+
+
+def _iter_formula_combos(formula: dict, lists: dict[str, list[dict]]):
+    """Yield unique piece dicts for one formula. Required slots first."""
+    slots_spec = formula.get("slots") or {}
+    required = [slot for slot in ("top", "bottom", "shoes") if slot in slots_spec]
+    if any(not lists.get(slot) for slot in required):
+        return
+    keys = required + [
+        slot for slot in slots_spec
+        if slot not in required and lists.get(slot)
+    ]
+    for combo in itertools.product(*(lists[key] for key in keys)):
+        pieces = dict(zip(keys, combo))
+        urls = [item["url"] for item in pieces.values()]
+        if len(set(urls)) < len(urls):
+            continue
+        yield pieces
+
+
+def _maybe_add_layer(pieces: dict, top_pool: list[dict], used: set[str]) -> dict:
+    """Try one realistic layer on a 3-piece; keep the original if it fails."""
+    if "layer" in pieces or "top" not in pieces:
+        return pieces
+    trial = [{"outfit": dict(pieces)}]
+    local_used = set(used)
+    assign_layers(trial, top_pool, local_used)
+    layered = trial[0]["outfit"]
+    if "layer" not in layered:
+        return pieces
+    if outfit_size_penalty(layered) is None or not passes(layered):
+        return pieces
+    return layered
+
+
 def build_styled_outfits(
     pool: dict,
     styles: list[str],
@@ -241,44 +316,66 @@ def build_styled_outfits(
     count: int,
     max_attempts: int = 400,
 ) -> list[dict]:
-    """Up to `count` outfits: assemble several candidates per requested
-    outfit, vision-judge the full combos, and keep the best. Items in
-    discarded candidates stay available for later generates."""
-    slots = ("top", "bottom", "shoes")
-    unseen = {
-        slot: [item for item in pool[slot] if item["url"] not in seen_urls]
-        for slot in slots
-    }
-    # Sample against a local copy so discarded candidates never burn the
-    # app's seen set.
-    local_seen = set(seen_urls)
-    candidates = _sample_outfits(
-        unseen,
-        styles,
-        local_seen,
-        count * OUTFIT_CANDIDATE_MULTIPLE,
-        max_attempts,
-        True,
-    )
-    if not candidates:
-        print("No rule-compliant outfits found; relaxing style rules.")
-        candidates = _sample_outfits(
-            unseen,
-            styles,
-            local_seen,
-            count * OUTFIT_CANDIDATE_MULTIPLE,
-            max_attempts,
-            False,
-        )
-    start_vision_budget(VISION_OUTFIT_BUDGET)
-    try:
-        ranked = rank_outfits(candidates, ", ".join(styles) or "Default")
-    finally:
-        clear_vision_budget()
-    kept = ranked[:count]
+    """Up to `count` outfits from style formulas, then stylist filters.
+
+    Clear misses (wrong size, principle violations, impossible layers)
+    are dropped. There is no "relax all filters" fallback: if the pool
+    cannot support `count` good outfits, fewer are returned.
+    """
+    used = set(seen_urls)
+    tried: set[tuple[str, ...]] = set()
+    kept: list[dict] = []
+    attempts = 0
+    for formula in formulas_for(styles):
+        if len(kept) >= count or attempts >= max_attempts:
+            break
+        lists: dict[str, list[dict]] = {}
+        for slot, spec in (formula.get("slots") or {}).items():
+            source = "top" if slot == "layer" else slot
+            lists[slot] = _ranked_matches(pool.get(source, []), slot, spec, used)
+        for pieces in _iter_formula_combos(formula, lists):
+            attempts += 1
+            if len(kept) >= count or attempts >= max_attempts:
+                break
+            key = _combo_hash(pieces)
+            if key in tried:
+                continue
+            tried.add(key)
+            if (
+                "layer" in pieces
+                and not formula.get("free_layer")
+                and not can_layer(pieces["layer"], pieces["top"])
+            ):
+                continue
+            if outfit_size_penalty(pieces) is None:
+                continue
+            if not passes(pieces):
+                continue
+            if "layer" not in pieces:
+                pieces = _maybe_add_layer(pieces, pool.get("top", []), used)
+            size_status = {
+                slot: slot_fit(item, slot) for slot, item in pieces.items()
+            }
+            kept.append({
+                "outfit": pieces,
+                "formula": formula.get("id") or "",
+                "price_warning": price_warning(pieces, size_status),
+                "features": outfit_features(
+                    pieces,
+                    formula=formula.get("id") or "",
+                    styles=styles,
+                ),
+            })
+            for item in pieces.values():
+                used.add(item["url"])
     for outfit in kept:
         for item in outfit["outfit"].values():
             seen_urls.add(item["url"])
+    if len(kept) < count:
+        print(
+            f"Returning {len(kept)} outfit(s) of {count} requested "
+            f"(filters kept; no unfiltered fallback)"
+        )
     return kept
 
 
@@ -374,7 +471,7 @@ def _crawl_similar(
         crawled = _filter_denied(crawled)
         style = seed.get("style") or "Default"
         for item in crawled:
-            crawled_slot = _classify_title(item["title"])
+            crawled_slot = _listing_slot(item)
             if crawled_slot is None:
                 continue
             target = pools[crawled_slot]
@@ -437,22 +534,20 @@ def _slot_pool(style: str, garment: str, gender: str) -> list[dict]:
 
 
 def _classify_keyword(keyword: str) -> str:
-    """Route a keyword to the slot whose garment words it contains."""
-    lowered = keyword.lower()
-    for slot, words in GARMENT_WORDS.items():
-        if any(word in lowered for word in words):
-            return slot
-    return "top"
+    """Route a *search query* to a slot. Listings are classified separately."""
+    return classify_keyword(keyword)
 
 
 def _classify_title(title: str) -> str | None:
-    """Slot from a listing title's garment words; None when unknown."""
-    lowered = title.lower()
-    for slot, words in GARMENT_WORDS.items():
-        for word in words:
-            if re.search(rf"\b{re.escape(word)}\b", lowered):
-                return slot
-    return None
+    """Slot from a listing title; None when unknown or an accessory."""
+    slot = classify_slot({"title": title})
+    return slot if slot in GARMENTS else None
+
+
+def _listing_slot(item: dict) -> str | None:
+    """Slot from the listing's own title and category, never the query."""
+    slot = classify_slot(item)
+    return slot if slot in GARMENTS else None
 
 
 
@@ -539,16 +634,28 @@ def outfit_candidates_from_styles(
     for job, items in zip(jobs, batches):
         style = job["style"]
         if job["kind"] == "style":
-            # Route by the query's own words, never by item titles.
-            grouped[job["slot"]].append(
-                _tag_items(items, job["query"], job["slot"], style)
-            )
+            # The query is only a hint. Each listing is slotted from
+            # its own title/category so a blazer in a loafers search
+            # does not land in the shoes pool.
+            per_slot: dict[str, list[dict]] = {slot: [] for slot in GARMENTS}
+            for item in items:
+                item = dict(item)
+                slot = _listing_slot(item)
+                if slot is None:
+                    continue
+                item["query"] = job["query"]
+                item["slot"] = slot
+                item["style"] = style
+                per_slot[slot].append(item)
+            for slot in GARMENTS:
+                if per_slot[slot]:
+                    grouped[slot].append(per_slot[slot])
             continue
         per_slot: dict[str, list[dict]] = {slot: [] for slot in GARMENTS}
         for item in items:
             # Brand queries name no garment, so titles carry the slot
             # signal; unknown garments are dropped, not guessed.
-            slot = _classify_title(item["title"])
+            slot = _listing_slot(item)
             if slot is None:
                 continue
             item["query"] = job["query"]

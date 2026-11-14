@@ -216,16 +216,14 @@ def cached_listings() -> list[dict]:
 
 
 def classify_slot(item: dict) -> str | None:
+    """Slot from a lab hint, or from the listing title/category only."""
     hint = item.get("_hint")
     if hint in LAB_SLOT:
         return LAB_SLOT[hint]
-    text = " ".join(p for p in (item.get("title"), item.get("query")) if p)
-    lowered = text.lower()
-    for slot, words in SLOT_WORDS.items():
-        for word in words:
-            if re.search(rf"\b{re.escape(word)}\b", lowered):
-                return slot
-    return None
+    from slots import classify_slot as slot_of
+
+    return slot_of({"title": item.get("title"), "category": item.get("category"),
+                    "brand": item.get("brand")})
 
 
 def style_group(item: dict) -> str:
@@ -540,7 +538,7 @@ def generate_cached_outfits(count: int = 5) -> list[Path]:
     return written
 
 
-def write_composed(dest: Path, name: str, items: list[dict]) -> bool:
+def write_composed(dest: Path, name: str, items: list[dict], extra: dict | None = None) -> bool:
     """Compose `items` (records with slot + image_url) into `dest` and
     record the cutout version and AI slots it was built with."""
     pieces = coherent({item["slot"]: item for item in items})
@@ -556,8 +554,53 @@ def write_composed(dest: Path, name: str, items: list[dict]) -> bool:
         "cutout_version": CUTOUT_VERSION,
         "ai_slots": ai_slots_for(kept),
     }
+    if extra:
+        meta.update(extra)
+        meta["items"] = kept  # never let extra overwrite composed items
+        meta["source"] = meta.get("source") or "cached-compose"
     _write_card(card, dest, meta)
     return True
+
+
+def ingest_generated_outfits(outfits: list[dict], styles: list[str] | None = None) -> list[Path]:
+    """Write generator outfits into the gallery so they show in the viewer."""
+    from principles import outfit_features
+    from votes import outfit_hash
+
+    GALLERY_DIR.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for outfit in outfits:
+        pieces = outfit.get("outfit") or {}
+        items = [_item_record(slot, item) for slot, item in pieces.items()]
+        urls = [item.get("url") or "" for item in items]
+        digest = outfit_hash(urls)
+        dest = GALLERY_DIR / f"gen_{digest}.png"
+        name = outfit.get("formula") or "generated"
+        extra = {
+            "generated": True,
+            "formula": name,
+            "styles": list(styles or []),
+            "outfit_hash": digest,
+            "price_warning": outfit.get("price_warning") or "",
+            "features": outfit.get("features") or outfit_features(
+                pieces, formula=name, styles=styles or []
+            ),
+        }
+        if dest.exists():
+            # Refresh metadata even if the card already exists.
+            sidecar = dest.with_suffix(".json")
+            if sidecar.exists():
+                try:
+                    meta = json.loads(sidecar.read_text())
+                    meta.update({k: v for k, v in extra.items() if k != "items"})
+                    sidecar.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
+                except (OSError, json.JSONDecodeError):
+                    pass
+            written.append(dest)
+            continue
+        if write_composed(dest, name, items, extra=extra):
+            written.append(dest)
+    return written
 
 
 def _recover_image_urls(items: list[dict]) -> list[dict]:
@@ -736,6 +779,11 @@ def viewer_fit(path: Path) -> dict | None:
         if not url:
             continue
         pieces[item["slot"]] = load_piece(item["slot"], url)[0]
+    from votes import outfit_hash
+
+    urls = [item.get("url") or "" for item in (meta.get("items") or [])]
+    meta = dict(meta)
+    meta.setdefault("outfit_hash", outfit_hash(urls))
     return fit_data(meta, pieces, meta.get("ai_slots") or [])
 
 
@@ -766,7 +814,39 @@ def render() -> None:
         fit = _viewer_fit_cached(str(card["path"]), card["mtime"])
         if fit:
             fits.append(fit)
-    components.html(viewer_html(fits, VIEWER_HEIGHT), height=VIEWER_HEIGHT + 8)
+    from votes import VOTE_GOAL, save_vote, vote_tally, votes_for
+    from gallery_viewer import render_viewer
+
+    tally = vote_tally()
+    st.caption(
+        f"Your taste: {tally['total']} / {tally['goal']} votes "
+        f"({tally['up']} up, {tally['down']} down). "
+        "After 50 the app can start learning what you like. "
+        "↑ or K to thumbs up, ↓ or J to thumbs down."
+    )
+    known = votes_for([fit.get("outfit_hash") or "" for fit in fits])
+    for fit in fits:
+        fit["vote"] = known.get(fit.get("outfit_hash") or "")
+    event = render_viewer(fits, VIEWER_HEIGHT, tally["total"], VOTE_GOAL)
+    if isinstance(event, dict) and event.get("action") == "vote":
+        label = event.get("label")
+        digest = event.get("hash") or ""
+        fit = next((f for f in fits if f.get("outfit_hash") == digest), None)
+        if fit is not None and label in (1, -1):
+            urls = fit.get("item_urls") or [
+                item.get("url") for item in (fit.get("items") or [])
+            ]
+            # fit_data stores items with display slots; recover urls.
+            save_vote(
+                urls=[u for u in urls if u],
+                label=int(label),
+                features=fit.get("features") or {},
+                items=fit.get("items") or [],
+                styles=[],
+                formula=fit.get("formula") or fit.get("name") or "",
+                source="gallery",
+            )
+            st.rerun()
     if old:
         with st.expander(f"Old screenshots ({len(old)}), made before v3 and not re-composable"):
             _grid(old)

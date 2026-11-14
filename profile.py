@@ -170,3 +170,66 @@ def load_closets() -> list[dict]:
 def delete_closet(closet_id: int) -> None:
     with _connect() as conn:
         conn.execute("DELETE FROM closets WHERE id = ?", (closet_id,))
+
+
+# Body measurements used by the size filter. Tops and pants default to
+# Ryan's sizes; shoe size stays unset until he provides one.
+DEFAULT_SIZE_PROFILE = {
+    "top_sizes": ["L", "XL"],
+    "pant_waist": 34,
+    "pant_length": 34,
+    "shoe_size": None,
+}
+
+
+def save_size_profile(
+    *,
+    top_sizes: list[str] | None = None,
+    pant_waist: int | None = None,
+    pant_length: int | None = None,
+    shoe_size: float | None = None,
+    clear_shoe: bool = False,
+) -> None:
+    """Merge size fields into the preferences table."""
+    current = load_size_profile()
+    if top_sizes is not None:
+        current["top_sizes"] = list(top_sizes)
+    if pant_waist is not None:
+        current["pant_waist"] = int(pant_waist)
+    if pant_length is not None:
+        current["pant_length"] = int(pant_length)
+    if clear_shoe:
+        current["shoe_size"] = None
+    elif shoe_size is not None:
+        current["shoe_size"] = float(shoe_size)
+    save_preference("size_profile", current)
+
+
+def load_size_profile() -> dict:
+    """Return {top_sizes, pant_waist, pant_length, shoe_size} with defaults."""
+    stored = load_profile().get("size_profile") or {}
+    if not isinstance(stored, dict):
+        stored = {}
+    shoe = stored.get("shoe_size", DEFAULT_SIZE_PROFILE["shoe_size"])
+    try:
+        shoe = float(shoe) if shoe is not None and shoe != "" else None
+    except (TypeError, ValueError):
+        shoe = None
+    try:
+        waist = int(stored.get("pant_waist") or DEFAULT_SIZE_PROFILE["pant_waist"])
+    except (TypeError, ValueError):
+        waist = 34
+    try:
+        length = int(stored.get("pant_length") or DEFAULT_SIZE_PROFILE["pant_length"])
+    except (TypeError, ValueError):
+        length = 34
+    tops = stored.get("top_sizes") or list(DEFAULT_SIZE_PROFILE["top_sizes"])
+    if isinstance(tops, str):
+        tops = [t.strip() for t in tops.split(",") if t.strip()]
+    return {
+        "top_sizes": list(tops) or ["L", "XL"],
+        "pant_waist": waist,
+        "pant_length": length,
+        "shoe_size": shoe,
+    }
+
