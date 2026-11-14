@@ -8,6 +8,7 @@ photo, so a card always has something to show.
 
 import hashlib
 import io
+import json
 import threading
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -20,7 +21,7 @@ from scipy import ndimage
 CACHE_DIR = Path(__file__).resolve().parent / ".cache" / "cutouts"
 MODEL_NAME = "u2net"
 # Bump when the cleanup changes so stale cutouts are recomputed.
-CUTOUT_VERSION = 2
+CUTOUT_VERSION = 3
 # Mask cleanup: an opening this fraction of the short side cuts thin
 # strings (hang tags), then pieces smaller than KEEP_RATIO of the largest
 # blob go (tags, stray letters). Box-like blobs go too.
@@ -33,6 +34,28 @@ BOX_SOLIDITY = 0.96
 BOX_ROW_FILL = 0.93
 BOX_EDGE_TOLERANCE = 0.03
 BOX_MIN_ROWS = 0.10
+# Floor/backdrop left inside the mask (e.g. the wedge between pant legs):
+# pixels this close (CIE76 ΔE) to the photo's own border colours, in a
+# blob touching the mask's outside edge, are background.
+FLOOR_DELTA_E = 12.0
+# ...and only when it is also far from the garment's own colour.
+FLOOR_GARMENT_DELTA_E = 18.0
+FLOOR_MIN_AREA = 0.002
+BORDER_RING = 0.05
+# Box residue: pixels this close to the cut box's colour just above the
+# cut are leftover lid.
+BOX_RESIDUE_DELTA_E = 14.0
+BOX_RESIDUE_BAND = 0.10
+# Skin (hands holding shoes, legs in worn shots) in YCrCb.
+SKIN_CR = (138, 173)
+SKIN_CB = (77, 127)
+SKIN_MIN_AREA = 0.004
+# Tags lying on a garment: a compact, flat, light blob that stands out
+# from the garment's own colour.
+TAG_MIN_AREA = 0.002
+TAG_MAX_AREA = 0.05
+TAG_DELTA_E = 35.0
+TAG_EXTENT = 0.5
 # Cutouts are stored at this longest side; cards never draw them larger.
 MAX_SIDE = 900
 # Pixels with alpha at or below this count as background when trimming.
@@ -144,8 +167,33 @@ def find_box_top(mask: np.ndarray, gray: np.ndarray) -> int | None:
     return best
 
 
+def _drop_box_residue(keep: np.ndarray, rgb: np.ndarray, box_top: int) -> np.ndarray:
+    """Remove lid strips left just above a cut box: pixels matching the
+    box's colour in a band above the cut that connect down to it."""
+    box = keep.copy()
+    box[:box_top] = False
+    if box.sum() < 50:
+        return keep
+    lab = _lab(rgb)
+    box_colour = np.median(lab[box], axis=0)
+    rows = np.nonzero(keep.any(axis=1))[0]
+    band = int(BOX_RESIDUE_BAND * (rows[-1] - rows[0] + 1))
+    near = np.zeros_like(keep)
+    near[max(0, box_top - band):box_top + 1] = True
+    residue = keep & near & (np.linalg.norm(lab - box_colour, axis=-1) < BOX_RESIDUE_DELTA_E)
+    cut_row = np.zeros_like(keep)
+    cut_row[box_top:box_top + 2] = True
+    residue = _touching(residue | (keep & cut_row), cut_row) & near
+    out = keep.copy()
+    out[residue] = False
+    return out
+
+
 def clean_mask(
-    alpha: np.ndarray, kind: str = "garment", gray: np.ndarray | None = None
+    alpha: np.ndarray,
+    kind: str = "garment",
+    gray: np.ndarray | None = None,
+    rgb: np.ndarray | None = None,
 ) -> np.ndarray:
     """Boolean keep-mask for a cutout's alpha (H x W uint8)."""
     solid = alpha > 127
@@ -173,6 +221,8 @@ def clean_mask(
     if kind == "shoes" and gray is not None:
         box_top = find_box_top(keep, gray)
         if box_top is not None:
+            if rgb is not None:
+                keep = _drop_box_residue(keep, rgb, box_top)
             keep[box_top:] = False
             labels, count = ndimage.label(keep)
             if count:
@@ -184,15 +234,262 @@ def clean_mask(
     return keep & (alpha > 0)
 
 
-def apply_cleanup(image: Image.Image, kind: str = "garment") -> Image.Image:
+def _lab(rgb: np.ndarray) -> np.ndarray:
+    from skimage.color import rgb2lab
+
+    return rgb2lab(rgb.astype(np.float64) / 255.0)
+
+
+def _touching(component_mask: np.ndarray, region: np.ndarray) -> np.ndarray:
+    """Labels of `component_mask` blobs that touch `region`."""
+    labels, count = ndimage.label(component_mask)
+    if count == 0:
+        return np.zeros_like(component_mask)
+    hit = np.unique(labels[region & component_mask])
+    hit = hit[hit > 0]
+    return np.isin(labels, hit)
+
+
+def floor_pixels(original: np.ndarray, keep: np.ndarray) -> np.ndarray:
+    """Background left inside the mask: colour-matches the photo's border
+    (outside the mask) and connects to the mask's outside edge. Catches
+    the floor wedge between pant legs and backdrop slivers."""
+    height, width = keep.shape
+    ring = max(2, int(BORDER_RING * min(height, width)))
+    border = np.zeros_like(keep)
+    border[:ring], border[-ring:], border[:, :ring], border[:, -ring:] = True, True, True, True
+    # Floor right next to the piece is lit like the floor between its legs,
+    # so sample a ring just outside the mask as well as the photo border.
+    near = ndimage.binary_dilation(keep, iterations=max(4, ring // 2)) & ~keep
+    samples = np.concatenate([original[border & ~keep], original[near]])
+    if samples.shape[0] < 50:
+        return np.zeros_like(keep)
+    from scipy.cluster.vq import kmeans2
+
+    rng = np.random.default_rng(0)
+    pick = samples[rng.choice(samples.shape[0], min(4000, samples.shape[0]), replace=False)]
+    lab_samples = _lab(pick[None, :, :])[0]
+    centers, _ = kmeans2(lab_samples, 6, minit="++", seed=0)
+    lab = _lab(original)
+    distance = np.min(
+        np.linalg.norm(lab[:, :, None, :] - centers[None, None, :, :], axis=-1), axis=-1
+    )
+    garment = np.median(lab[keep], axis=0)
+    rows = np.nonzero(keep.any(axis=1))[0]
+    lower = np.zeros_like(keep)
+    lower[int(rows[0] + 0.35 * (rows[-1] - rows[0])):] = True
+    candidate = (
+        keep & lower & (distance < FLOOR_DELTA_E)
+        & (np.linalg.norm(lab - garment, axis=-1) > FLOOR_GARMENT_DELTA_E)
+    )
+    if not candidate.any():
+        return candidate
+    outside_edge = ndimage.binary_dilation(~keep, iterations=2) & keep
+    floor = _touching(candidate, outside_edge)
+    labels, count = ndimage.label(floor)
+    if count == 0:
+        return floor
+    sizes = ndimage.sum(floor, labels, range(1, count + 1))
+    from skimage.morphology import convex_hull_image
+
+    # A floor wedge is one or two solid blobs. Many ragged fragments mean
+    # the garment itself shares the floor's colours (camo, grey on grey),
+    # so leave it alone.
+    order = [i for i in np.argsort(-sizes) if sizes[i] >= FLOOR_MIN_AREA * keep.sum()]
+    if len(order) > 3:
+        return np.zeros_like(keep)
+    floor = np.zeros_like(keep)
+    for i in order:
+        blob = labels == i + 1
+        if sizes[i] / max(convex_hull_image(blob).sum(), 1) >= 0.7:
+            floor |= blob
+    # Never eat most of the piece: then the garment *is* floor-coloured.
+    if floor.sum() > 0.25 * keep.sum():
+        return np.zeros_like(keep)
+    return floor
+
+
+def skin_pixels(original: np.ndarray, keep: np.ndarray, touch_frame: bool = True) -> np.ndarray:
+    """Skin-tone blobs inside the mask (hands, legs). With `touch_frame`,
+    only blobs that reach the photo's border count: a hand enters from
+    the edge, tan leather does not."""
+    ycc = np.asarray(Image.fromarray(original).convert("YCbCr"), dtype=np.int16)
+    cb, cr = ycc[..., 1], ycc[..., 2]
+    skin = keep & (cr >= SKIN_CR[0]) & (cr <= SKIN_CR[1]) & (cb >= SKIN_CB[0]) & (cb <= SKIN_CB[1])
+    skin = ndimage.binary_opening(skin, iterations=2)
+    if touch_frame:
+        frame = np.zeros_like(keep)
+        frame[:3], frame[-3:], frame[:, :3], frame[:, -3:] = True, True, True, True
+        frame = ndimage.binary_dilation(frame, iterations=4)
+        skin = _touching(skin, frame)
+    labels, count = ndimage.label(skin)
+    if count == 0:
+        return skin
+    sizes = ndimage.sum(skin, labels, range(1, count + 1))
+    return np.isin(labels, 1 + np.nonzero(sizes >= SKIN_MIN_AREA * keep.sum())[0])
+
+
+def tag_pixels(original: np.ndarray, keep: np.ndarray) -> np.ndarray:
+    """Hang/price tags lying on a garment: compact, low-texture blobs much
+    lighter than the garment's dominant colour, near the silhouette edge
+    or the hem."""
+    lab = _lab(original)
+    body = lab[keep]
+    if body.shape[0] < 100:
+        return np.zeros_like(keep)
+    dominant = np.median(body, axis=0)
+    distance = np.linalg.norm(lab - dominant, axis=-1)
+    lighter = lab[..., 0] > dominant[0] + 20
+    candidate = keep & (distance > TAG_DELTA_E) & lighter
+    candidate = ndimage.binary_opening(candidate, iterations=2)
+    labels, count = ndimage.label(candidate)
+    tags = np.zeros_like(keep)
+    total = keep.sum()
+    rows = np.nonzero(keep.any(axis=1))[0]
+    lower = rows[0] + 0.55 * (rows[-1] - rows[0]) if rows.size else 0
+    edge = ndimage.binary_dilation(~keep, iterations=int(0.04 * min(keep.shape))) & keep
+    texture = ndimage.generic_gradient_magnitude(lab[..., 0], ndimage.sobel)
+    for index in range(1, count + 1):
+        blob = labels == index
+        area = blob.sum()
+        if not (TAG_MIN_AREA * total <= area <= TAG_MAX_AREA * total):
+            continue
+        ys, xs = np.nonzero(blob)
+        extent = area / ((np.ptp(ys) + 1) * (np.ptp(xs) + 1))
+        if extent < TAG_EXTENT:
+            continue
+        if not ((blob & edge).any() or ys.mean() > lower):
+            continue
+        # Garment prints/logos are busy; tags are flat card.
+        if np.median(texture[blob]) > 25:
+            continue
+        tags |= ndimage.binary_dilation(blob, iterations=3)
+    return tags & keep
+
+
+def _inpaint(rgba: Image.Image, region: np.ndarray) -> Image.Image:
+    """Fill `region` from its surroundings (biharmonic), on a crop around
+    it so it stays fast."""
+    from skimage.restoration import inpaint_biharmonic
+
+    ys, xs = np.nonzero(region)
+    pad = 12
+    y0, y1 = max(0, ys.min() - pad), min(region.shape[0], ys.max() + pad + 1)
+    x0, x1 = max(0, xs.min() - pad), min(region.shape[1], xs.max() + pad + 1)
+    arr = np.asarray(rgba).copy()
+    crop = arr[y0:y1, x0:x1, :3].astype(np.float64) / 255.0
+    filled = inpaint_biharmonic(crop, region[y0:y1, x0:x1], channel_axis=-1)
+    arr[y0:y1, x0:x1, :3] = np.clip(filled * 255, 0, 255).astype(np.uint8)
+    out = Image.fromarray(arr, "RGBA")
+    return out
+
+
+def _largest_parts(keep: np.ndarray) -> np.ndarray:
+    labels, count = ndimage.label(keep)
+    if count <= 1:
+        return keep
+    sizes = ndimage.sum(keep, labels, range(1, count + 1))
+    return np.isin(labels, 1 + np.nonzero(sizes >= KEEP_RATIO * sizes.max())[0])
+
+
+def _perimeter(mask: np.ndarray) -> int:
+    return int((mask & ~ndimage.binary_erosion(mask)).sum())
+
+
+def score_mask(keep: np.ndarray, rgb: np.ndarray | None, kind: str = "garment") -> dict:
+    """How usable a cleaned mask is, from the whole photo frame.
+
+    ragged:  mask perimeter over its convex hull's perimeter; torn or
+             floor-chewed edges push it up.
+    skin:    share of the piece that is skin (hands, legs, a model).
+    holes:   share of the filled silhouette that is see-through.
+    cropped: largest share of one photo side the piece runs off.
+    area:    share of the photo the piece covers.
+    """
+    from skimage.morphology import convex_hull_image
+
+    area = float(keep.mean())
+    if not keep.any():
+        return {"ragged": 0.0, "skin": 0.0, "holes": 0.0, "cropped": 0.0, "area": 0.0}
+    hull = convex_hull_image(keep)
+    filled = ndimage.binary_fill_holes(keep)
+    edges = [keep[0], keep[-1], keep[:, 0], keep[:, -1]]
+    skin = 0.0
+    if rgb is not None:
+        # Beige and tan garments sit inside the skin colour range, so only
+        # skin that stands apart from the piece's own colour counts.
+        lab = _lab(rgb)
+        own = np.median(lab[keep], axis=0)
+        apart = np.linalg.norm(lab - own, axis=-1) > SKIN_APART_DELTA_E
+        found = skin_pixels(rgb, keep, touch_frame=kind == "shoes") & apart
+        skin = float(found.sum() / keep.sum())
+    return {
+        "ragged": round(_perimeter(keep) / max(_perimeter(hull), 1), 3),
+        "skin": round(skin, 4),
+        "holes": round(float((filled & ~keep).sum() / filled.sum()), 4),
+        "cropped": round(max(float(e.mean()) for e in edges), 3),
+        "area": round(area, 4),
+    }
+
+
+SKIN_APART_DELTA_E = 15.0
+QUALITY_LIMITS = {"ragged": 1.85, "skin": 0.02, "holes": 0.08, "cropped": 0.5}
+QUALITY_MIN_AREA = 0.04
+
+
+def quality_problems(score: dict | None) -> list[str]:
+    """Names of the checks a cutout fails; empty means it is fine."""
+    if not score:
+        return []
+    bad = [k for k, limit in QUALITY_LIMITS.items() if score.get(k, 0) > limit]
+    if score.get("area", 1) < QUALITY_MIN_AREA:
+        bad.append("empty")
+    return bad
+
+
+def apply_cleanup(
+    image: Image.Image, kind: str = "garment", original: Image.Image | None = None
+) -> Image.Image:
+    """Clean a raw rembg cutout; see cleanup_with_score."""
+    return cleanup_with_score(image, kind, original)[0]
+
+
+def cleanup_with_score(
+    image: Image.Image, kind: str = "garment", original: Image.Image | None = None
+) -> tuple[Image.Image, dict]:
+    """Clean a raw rembg cutout and score the result. With the original
+    photo (same size), also drop leftover floor, hands on shoes and tags
+    lying on the garment."""
     rgba = image.convert("RGBA")
     alpha = np.array(rgba.getchannel("A"))
     gray = np.asarray(rgba.convert("L"), dtype=float) / 255.0
-    keep = clean_mask(alpha, kind, gray)
+    rgb = None
+    if original is not None and original.size == rgba.size:
+        rgb = np.asarray(original.convert("RGB"))
+        gray = np.asarray(original.convert("L"), dtype=float) / 255.0
+    keep = clean_mask(alpha, kind, gray, rgb)
+    if rgb is not None and keep.any():
+        before = keep.copy()
+        if kind == "bottoms":
+            keep = keep & ~floor_pixels(rgb, keep)
+        if kind == "shoes":
+            keep = keep & ~skin_pixels(rgb, keep)
+        if kind in ("garment", "bottoms"):
+            tags = tag_pixels(rgb, keep)
+            if tags.any():
+                # Tag parts over the garment get painted over with the
+                # garment around them; parts hanging off it are dropped.
+                inside = tags & ndimage.binary_fill_holes(keep & ~tags)
+                if inside.any():
+                    rgba = _inpaint(rgba, inside)
+                keep = keep & ~(tags & ~inside)
+        keep = _largest_parts(keep)
+        if keep.sum() < 0.5 * before.sum():  # cleanup went wrong
+            keep = before
     if keep.any():
         alpha = np.where(keep, alpha, 0).astype(np.uint8)
         rgba.putalpha(Image.fromarray(alpha))
-    return trim_to_alpha(rgba)
+    return trim_to_alpha(rgba), score_mask(keep, rgb, kind)
 
 
 def trim_to_alpha(image: Image.Image, floor: int = ALPHA_FLOOR) -> Image.Image:
@@ -224,10 +521,28 @@ def _download(url: str) -> Image.Image:
 def remove_background(image: Image.Image, kind: str = "garment") -> Image.Image:
     """RGBA cutout of the main subject, cleaned of tags, boxes and
     specks, trimmed tight."""
+    return remove_background_scored(image, kind)[0]
+
+
+def remove_background_scored(
+    image: Image.Image, kind: str = "garment"
+) -> tuple[Image.Image, dict]:
     from rembg import remove
 
     cut = remove(image, session=_session(), post_process_mask=True)
-    return apply_cleanup(cut, kind)
+    return cleanup_with_score(cut, kind, image)
+
+
+def score_path(path: Path) -> Path:
+    return path.with_suffix(".json")
+
+
+def cached_score(url: str, cache_dir: Path = CACHE_DIR, kind: str = "garment") -> dict | None:
+    """The quality score saved beside a cached cutout, if any."""
+    try:
+        return json.loads(score_path(cache_path(url, cache_dir, kind)).read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def get_cutout(
@@ -250,7 +565,7 @@ def get_cutout(
         raise
     original.thumbnail((MAX_SIDE, MAX_SIDE))
     try:
-        cut = remove_background(original, kind)
+        cut, score = remove_background_scored(original, kind)
         # A mask that kept almost nothing is a failed removal.
         if cut.width * cut.height < 0.04 * original.width * original.height:
             raise ValueError("mask kept too little of the photo")
@@ -261,6 +576,7 @@ def get_cutout(
     tmp = path.with_suffix(".tmp")
     cut.save(tmp, format="PNG", optimize=True)
     tmp.replace(path)
+    score_path(path).write_text(json.dumps(score))
     return cut, True
 
 

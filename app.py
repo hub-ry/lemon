@@ -13,7 +13,8 @@ from aigen import (
 )
 from closet import build_closet
 from layers import assign_layers
-from cutout import cache_path, get_cutouts
+from ai_clean import enqueue, get_replacement, replacement_path
+from cutout import cache_path, cached_score, get_cutouts, quality_problems
 from fitcard import (
     compose,
     label_parts,
@@ -148,6 +149,11 @@ CARD_CSS = """
   font-size: 0.95rem;
 }
 .fit-label { margin: 6px 0 2px; }
+.fit-ai {
+  margin-left: 6px; padding: 1px 6px; border-radius: 999px;
+  background: #eef2ff; color: #4338ca; font-size: 0.62rem;
+  letter-spacing: 0.04em; text-transform: none; vertical-align: middle;
+}
 .fit-label a { text-decoration: none; color: inherit; }
 .fit-slot {
   color: #808495;
@@ -216,22 +222,46 @@ SLOT_NAMES = {
 
 
 def _cutout_kind(slot: str) -> str:
-    """Shoe photos get the extra shoe-box cleanup."""
-    return "shoes" if slot == "shoes" else "garment"
+    """Shoes get box/hand cleanup; bottoms get floor-wedge cleanup."""
+    return {"shoes": "shoes", "bottom": "bottoms"}.get(slot, "garment")
+
+
+def ai_cleaned_slots(outfit: dict) -> tuple[str, ...]:
+    """Slots whose cutout failed the quality checks and have an
+    AI-cleaned replacement ready. Failing pieces without one are queued
+    for regeneration and keep their listing-photo cutout meanwhile."""
+    slots = []
+    for slot, item in outfit["outfit"].items():
+        url = item.get("image_url")
+        if not url:
+            continue
+        problems = quality_problems(cached_score(url, kind=_cutout_kind(slot)))
+        if not problems:
+            continue
+        if replacement_path(url).exists():
+            slots.append(slot)
+        else:
+            enqueue(url, _cutout_kind(slot), problems)
+    return tuple(slots)
 
 
 @st.cache_data(show_spinner=False, max_entries=200)
 def fit_card_image(
     pieces: tuple[tuple[str, str], ...],
+    ai_slots: tuple[str, ...] = (),
 ) -> tuple[str, dict, list[dict]]:
     """For ((slot, image_url), ...): data URI of the composed flat lay,
     each piece's hotspot box, and the layered stack (top under layer) as
     PNG data URIs with their flat-lay and clothesline boxes. Cutouts come
     from the disk cache."""
     cutouts = get_cutouts({url: _cutout_kind(slot) for slot, url in pieces})
-    card, placed, stack = compose(
-        {slot: cutouts.get(url) for slot, url in pieces}
-    )
+    chosen = {slot: cutouts.get(url) for slot, url in pieces}
+    for slot, url in pieces:
+        if slot in ai_slots:
+            replacement = get_replacement(url)
+            if replacement is not None:
+                chosen[slot] = (replacement, True)
+    card, placed, stack = compose(chosen)
     stack_out = [
         {"slot": p["slot"], "uri": to_png_uri(p["image"]),
          "rect": p["rect"], "split": p["split"]}
@@ -274,7 +304,7 @@ def fit_frame_html(outfit: dict) -> str:
         (slot, item.get("image_url") or "")
         for slot, item in outfit["outfit"].items()
     )
-    uri, placed, stack = fit_card_image(pieces)
+    uri, placed, stack = fit_card_image(pieces, ai_cleaned_slots(outfit))
     stacked = {piece["slot"] for piece in stack}
     hotspots = []
     for slot, (x0, y0, x1, y1) in placed.items():
@@ -320,8 +350,10 @@ def fit_frame_html(outfit: dict) -> str:
     )
 
 
-def piece_label_html(slot: str, item: dict) -> str:
-    """Bold condensed label: slot, brand chip, size and price, title."""
+def piece_label_html(slot: str, item: dict, ai_cleaned: bool = False) -> str:
+    """Bold condensed label: slot, brand chip, size and price, title. An
+    AI-cleaned piece gets a small badge so the image isn't mistaken for
+    the seller's photo."""
     parts = label_parts(item)
     url = html.escape(item.get("url") or "#", quote=True)
     brand = html.escape(parts["brand"] or "?")
@@ -335,9 +367,14 @@ def piece_label_html(slot: str, item: dict) -> str:
         meta.append(price)
     meta_html = '<span class="fit-dot">·</span>'.join(meta)
     title = html.escape(item.get("title") or "")
+    badge = (
+        '<span class="fit-ai" title="Listing photo was unusable; this image '
+        'is an AI-generated clean shot of the same item">AI-cleaned</span>'
+        if ai_cleaned else ""
+    )
     return (
         f'<div class="fit-label"><a href="{url}" target="_blank" rel="noopener">'
-        f'<div class="fit-slot">{html.escape(SLOT_NAMES.get(slot, slot))}</div>'
+        f'<div class="fit-slot">{html.escape(SLOT_NAMES.get(slot, slot))}{badge}</div>'
         f'<div class="fit-brand">{brand}</div>'
         f'<div class="fit-meta">{meta_html}</div>'
         f'<div class="fit-title">{title}</div></a></div>'
@@ -364,8 +401,9 @@ def render_fit_card(index: int, outfit: dict) -> None:
                 f'<div class="fit-head"><span>Fit {index + 1:02d}{layered}</span>'
                 f"{total_html}</div>"
             )
+            cleaned = set(ai_cleaned_slots(outfit))
             for category, item in outfit["outfit"].items():
-                st.html(piece_label_html(category, item))
+                st.html(piece_label_html(category, item, category in cleaned))
                 if st.button(
                     "❤️ Save",
                     key=f"save_{index}_{category}",
@@ -620,14 +658,21 @@ def render_outfits() -> None:
             # Generate always starts a fresh search. Re-roll reuses the
             # cached pool unless the user changed the inputs.
             if generate or st.session_state.get("pool_key") != pool_key:
-                with st.spinner("Searching Depop..."):
+                with st.status("Searching Depop...", expanded=True) as status:
+                    def on_progress(message: str) -> None:
+                        status.write(message)
+                        status.update(label=message, state="running")
+
                     if input_method == "Preset Styles":
                         keywords = styles
                         pool = outfit_candidates_from_styles(
-                            gender=gender, styles=styles
+                            gender=gender,
+                            styles=styles,
+                            on_progress=on_progress,
                         )
                     else:
                         try:
+                            on_progress("Reading the Pinterest board...")
                             image_urls = get_board_image_urls(board_url.strip())
                             keywords = analyze_board_images(image_urls)
                         except Exception:
@@ -639,7 +684,9 @@ def render_outfits() -> None:
                             )
                             keywords = ["vintage clothing"]
                         pool = outfit_candidates_from_keywords(
-                            gender=gender, keywords=keywords
+                            gender=gender,
+                            keywords=keywords,
+                            on_progress=on_progress,
                         )
                         if any(len(items) < 3 for items in pool.values()):
                             st.warning(
@@ -648,8 +695,11 @@ def render_outfits() -> None:
                             )
                             keywords = ["vintage clothing"]
                             pool = outfit_candidates_from_keywords(
-                                gender=gender, keywords=keywords
+                                gender=gender,
+                                keywords=keywords,
+                                on_progress=on_progress,
                             )
+                    status.update(label="Search complete", state="complete")
 
                 save_user_preferences(gender, keywords)
                 # Scoring reads the generic likes key, so feed the terms in.
@@ -661,12 +711,18 @@ def render_outfits() -> None:
                 st.session_state["exhausted"] = False
             else:
                 keywords = st.session_state["keywords"]
-            outfits = build_styled_outfits(
-                st.session_state["pool"],
-                keywords,
-                st.session_state["seen_urls"],
-                FEED_OUTFITS,
-            )
+            with st.status("Assembling outfits...", expanded=True) as status:
+                status.write("Picking and ranking outfits...")
+                outfits = build_styled_outfits(
+                    st.session_state["pool"],
+                    keywords,
+                    st.session_state["seen_urls"],
+                    FEED_OUTFITS,
+                )
+                if outfits:
+                    status.update(label="Outfits ready", state="complete")
+                else:
+                    status.update(label="No outfits left to show", state="complete")
             if not outfits:
                 st.session_state["exhausted"] = True
                 st.session_state["outfits"] = []

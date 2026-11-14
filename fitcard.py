@@ -36,6 +36,10 @@ MAIN_SLOTS = ("top", "layer", "bottom", "shoes")
 INNER_HIDDEN_SCALE = 0.8
 # Hover: outer and inner end up side by side across this band.
 SPLIT_BOX: Box = (0.03, 0.04, 0.97, 0.45)
+# Even breathing room between the top's hem and the bottoms' waistband;
+# the bottoms may move up into space the top leaves, never further.
+PIECE_GAP = 0.015
+BOTTOM_MAX_TOP = 0.50
 
 PRICE_RE = re.compile(r"([^\d\s.,]*)\s*([\d,]+(?:\.\d+)?)")
 
@@ -62,15 +66,18 @@ def layout(slots: list[str]) -> dict[str, Box]:
 
 
 def fit_rect(
-    size: tuple[int, int], box: tuple[int, int, int, int]
+    size: tuple[int, int], box: tuple[int, int, int, int], valign: str = "center"
 ) -> tuple[int, int, int, int]:
-    """Largest aspect-preserving rect for `size` centered in a pixel box."""
+    """Largest aspect-preserving rect for `size` in a pixel box, centered
+    across and placed at the box's top, center or bottom. It never leaves
+    the box, so no piece is ever cut by the card edge."""
     width, height = size
     bx0, by0, bx1, by1 = box
     scale = min((bx1 - bx0) / width, (by1 - by0) / height)
     w, h = max(1, round(width * scale)), max(1, round(height * scale))
     x = bx0 + ((bx1 - bx0) - w) // 2
-    y = by0 + ((by1 - by0) - h) // 2
+    slack = (by1 - by0) - h
+    y = by0 + {"top": 0, "bottom": slack}.get(valign, slack // 2)
     return x, y, x + w, y + h
 
 
@@ -130,7 +137,7 @@ def compose(
     stack: list[dict] = []
     if stacked:
         inner_img, outer_img = pieces["top"][0], pieces["layer"][0]
-        outer = fit_rect(outer_img.size, _pixel_box(boxes["top"], canvas))
+        outer = fit_rect(outer_img.size, _pixel_box(boxes["top"], canvas), "bottom")
         ox0, oy0, ox1, oy1 = outer
         dx = round((ox1 - ox0) * (1 - INNER_HIDDEN_SCALE) / 2)
         dy = round((oy1 - oy0) * (1 - INNER_HIDDEN_SCALE) / 2)
@@ -146,17 +153,33 @@ def compose(
              "split": split_outer},
         ]
 
-    for slot in present:
+    # Tops sit on the line just above the bottoms, so every card has the
+    # same gap between them however tall the top photo is.
+    order = sorted(present, key=lambda slot: slot != "top" and slot != "layer")
+    top_hem = None
+    if stacked:
+        top_hem = max(rect[3] for rect in (outer, inner))
+    for slot in order:
         if stacked and slot in ("top", "layer"):
             continue
         image, is_cutout = pieces[slot]
         box = _pixel_box(boxes[slot], canvas)
+        valign = "center"
+        if slot in ("top", "layer"):
+            valign = "bottom"
+        elif slot == "bottom":
+            valign = "top"
+            if top_hem is not None:
+                y0 = top_hem + round(PIECE_GAP * ch)
+                box = (box[0], min(y0, round(BOTTOM_MAX_TOP * ch)), box[2], box[3])
         if not is_cutout:
             x0, y0, x1, y1 = box
             dx = round((x1 - x0) * (1 - FALLBACK_SCALE) / 2)
             dy = round((y1 - y0) * (1 - FALLBACK_SCALE) / 2)
             box = (x0 + dx, y0 + dy, x1 - dx, y1 - dy)
-        rect = fit_rect(image.size, box)
+        rect = fit_rect(image.size, box, valign)
+        if slot in ("top", "layer"):
+            top_hem = rect[3] if top_hem is None else max(top_hem, rect[3])
         _paste(card, image, rect)
         placed[slot] = frac(rect)
     return card, placed, stack

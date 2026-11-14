@@ -94,7 +94,7 @@ class CutoutCacheTest(unittest.TestCase):
             cache = Path(tmp)
             photo = Image.new("RGB", (200, 200), "red")
             with patch("cutout._download", return_value=photo), \
-                    patch("cutout.remove_background",
+                    patch("cutout.remove_background_scored",
                           side_effect=RuntimeError("model missing")):
                 image, ok = cutout.get_cutout("https://x/a.jpg", cache)
             self.assertFalse(ok)
@@ -102,8 +102,8 @@ class CutoutCacheTest(unittest.TestCase):
             self.assertFalse(cutout.cache_path("https://x/a.jpg", cache).exists())
 
             with patch("cutout._download", return_value=photo), \
-                    patch("cutout.remove_background",
-                          return_value=solid((150, 180))):
+                    patch("cutout.remove_background_scored",
+                          return_value=(solid((150, 180)), {"area": 0.5})):
                 _, ok = cutout.get_cutout("https://x/a.jpg", cache)
             self.assertTrue(ok)
             with patch("cutout._download", side_effect=AssertionError):
