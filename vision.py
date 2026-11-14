@@ -6,7 +6,8 @@ import random
 import re
 import sqlite3
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+import threading
 from pathlib import Path
 
 import requests
@@ -58,6 +59,52 @@ _CONSECUTIVE_EMPTY = 0
 _COOLDOWN_UNTIL = 0.0
 _COOLDOWN_SECONDS = 90
 
+# A generate must never stall on vision. One 20s budget covers every
+# rerank_pool call in a search; each API call is capped well below the
+# old 120s timeout that left the spinner spinning for minutes.
+VISION_RERANK_BUDGET = 20.0
+VISION_CALL_TIMEOUT = 8.0
+VISION_RETRY_SLEEP = 0.2
+VISION_OUTFIT_BUDGET = 3.0
+
+_budget_lock = threading.Lock()
+_deadline: float | None = None
+
+
+def start_vision_budget(seconds: float = VISION_RERANK_BUDGET) -> None:
+    """Start a process-wide deadline for subsequent vision calls."""
+    global _deadline
+    with _budget_lock:
+        _deadline = time.monotonic() + seconds
+
+
+def clear_vision_budget() -> None:
+    global _deadline
+    with _budget_lock:
+        _deadline = None
+
+
+def vision_budget_remaining() -> float | None:
+    """Seconds left on the active budget, or None when no budget is set."""
+    with _budget_lock:
+        if _deadline is None:
+            return None
+        return _deadline - time.monotonic()
+
+
+def vision_budget_exhausted() -> bool:
+    remaining = vision_budget_remaining()
+    return remaining is not None and remaining <= 0.05
+
+
+def _call_timeout() -> float:
+    remaining = vision_budget_remaining()
+    if remaining is None:
+        return VISION_CALL_TIMEOUT
+    return max(0.0, min(VISION_CALL_TIMEOUT, remaining))
+
+
+
 
 def _get_client():
     """One shared vision client: DeepSeek first, then XAI. None if no key."""
@@ -106,7 +153,7 @@ def image_data_url(url: str) -> str:
     if url in _DATA_URL_CACHE:
         return _DATA_URL_CACHE[url]
     response = requests.get(
-        url, timeout=60, headers={"User-Agent": USER_AGENTS[0]}
+        url, timeout=5, headers={"User-Agent": USER_AGENTS[0]}
     )
     response.raise_for_status()
     mime = response.headers.get("Content-Type", "image/jpeg").split(";")[0]
@@ -146,13 +193,25 @@ def _ask_vision(content: list[dict]) -> dict | None:
         return None
     if time.monotonic() < _COOLDOWN_UNTIL:
         return None
+    if vision_budget_exhausted():
+        return None
+    timeout = _call_timeout()
+    if timeout <= 0.05:
+        return None
     raw = ""
-    for attempt in range(3):
+    # One retry only when there is still time; never sleep for seconds.
+    attempts = 2 if timeout > 3 else 1
+    for attempt in range(attempts):
+        if vision_budget_exhausted():
+            return None
+        timeout = _call_timeout()
+        if timeout <= 0.05:
+            return None
         response = client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": content}],
             max_tokens=300,
-            timeout=120,
+            timeout=timeout,
         )
         raw = response.choices[0].message.content or ""
         if raw.strip():
@@ -169,7 +228,8 @@ def _ask_vision(content: list[dict]) -> dict | None:
                     f"using Depop's order for {_COOLDOWN_SECONDS}s"
                 )
                 return None
-        time.sleep(2.0)  # empty or truncated replies deserve another try
+        if attempt + 1 < attempts and not vision_budget_exhausted():
+            time.sleep(min(VISION_RETRY_SLEEP, max(0.0, _call_timeout())))
     print(f"vision parse failed after retries: {raw[:120]!r}")
     return None
 
@@ -229,14 +289,49 @@ def score_outfit(outfit: dict, style: str) -> dict | None:
     return parsed
 
 
+
+def _drain_vision_futures(futures, describe) -> list[tuple[object, dict | None]]:
+    """Collect vision futures, abandoning leftovers when the budget ends."""
+    pending = {future: tag for tag, future in futures}
+    collected: list[tuple[object, dict | None]] = []
+    while pending:
+        remaining = vision_budget_remaining()
+        if remaining is not None and remaining <= 0.05:
+            print(f"vision {describe} skipped remaining calls (budget exhausted)")
+            for future in pending:
+                future.cancel()
+            for tag in pending.values():
+                collected.append((tag, None))
+            break
+        timeout = 0.5 if remaining is None else max(0.05, min(0.5, remaining))
+        done, _leftover = wait(
+            pending.keys(), timeout=timeout, return_when=FIRST_COMPLETED
+        )
+        if not done:
+            continue
+        for future in done:
+            tag = pending.pop(future)
+            try:
+                result = future.result(timeout=0)
+            except Exception as exc:
+                print(f"vision call failed for {tag!r}: {type(exc).__name__}")
+                result = None
+            collected.append((tag, result))
+    return collected
+
+
 def rank_outfits(candidates: list[dict], style: str) -> list[dict]:
     """Vision-judge full outfits and order them best first. Unscored
     candidates trail in their original order."""
     if not candidates:
         return candidates
+    if vision_budget_exhausted():
+        print("outfit vision skipped (budget exhausted)")
+        return candidates
     scored: list[tuple[int, dict]] = []
     unscored: list[dict] = []
-    with ThreadPoolExecutor(max_workers=3) as executor:
+    executor = ThreadPoolExecutor(max_workers=3)
+    try:
         futures = [
             (
                 candidate,
@@ -244,22 +339,15 @@ def rank_outfits(candidates: list[dict], style: str) -> list[dict]:
             )
             for candidate in candidates
         ]
-        for candidate, future in futures:
-            try:
-                result = future.result()
-            except Exception as exc:
-                print(
-                    f"outfit vision call failed for "
-                    f"{candidate.get('outfit', {}).get('top', {}).get('title', '')[:40]!r}: "
-                    f"{type(exc).__name__}"
-                )
-                result = None
+        for candidate, result in _drain_vision_futures(futures, "outfit rank"):
             if result is None:
                 unscored.append(candidate)
             else:
                 candidate["outfit_score"] = result["score"]
                 candidate["outfit_reason"] = result["reason"]
                 scored.append((result["score"], candidate))
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
     scored.sort(key=lambda pair: pair[0], reverse=True)
     return [candidate for _, candidate in scored] + unscored
 
@@ -269,10 +357,6 @@ def rerank_pool(items: list[dict]) -> list[dict]:
     breaks ties. If the vision API is missing or fails, the pool passes
     through unchanged."""
     if not items:
-        return items
-    client, _model = _get_client()
-    if client is None:
-        print("No vision API key found; skipping vision rerank.")
         return items
 
     count = len(items)
@@ -285,36 +369,58 @@ def rerank_pool(items: list[dict]) -> list[dict]:
         )
         candidate_indexes = list(range(VISION_WINDOW)) + deep
 
+    # Apply disk-cached scores immediately so a warm generate can rerank
+    # without waiting on the API. Only uncached items spend the budget.
     scored: list[tuple[int, dict]] = []
     unscored: list[dict] = []
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        futures = [
-            (
-                index,
-                executor.submit(
-                    score_item_for_style,
-                    items[index].get("image_url"),
-                    items[index].get("style") or "Default",
-                ),
-            )
-            for index in candidate_indexes
-        ]
-        for index, future in futures:
-            item = items[index]
-            try:
-                result = future.result()
-            except Exception as exc:
-                print(
-                    f"vision call failed for {item.get('title', '')[:40]!r}: "
-                    f"{type(exc).__name__}"
+    need_api: list[int] = []
+    for index in candidate_indexes:
+        item = items[index]
+        image_url = item.get("image_url")
+        style = item.get("style") or "Default"
+        cached = _cached(image_url, style) if image_url else None
+        if cached is not None:
+            item["vision_score"] = cached["score"]
+            item["vision_reason"] = cached["reason"]
+            scored.append((cached["score"], item))
+        else:
+            need_api.append(index)
+
+    client, _model = _get_client()
+    if not need_api:
+        pass
+    elif client is None:
+        print("No vision API key found; skipping uncached vision rerank.")
+        unscored.extend(items[index] for index in need_api)
+        need_api = []
+    elif vision_budget_exhausted():
+        print("vision rerank skipped uncached items (budget exhausted)")
+        unscored.extend(items[index] for index in need_api)
+        need_api = []
+    else:
+        executor = ThreadPoolExecutor(max_workers=3)
+        try:
+            futures = [
+                (
+                    index,
+                    executor.submit(
+                        score_item_for_style,
+                        items[index].get("image_url"),
+                        items[index].get("style") or "Default",
+                    ),
                 )
-                result = None
-            if result is None:
-                unscored.append(item)
-            else:
-                item["vision_score"] = result["score"]
-                item["vision_reason"] = result["reason"]
-                scored.append((result["score"], item))
+                for index in need_api
+            ]
+            for index, result in _drain_vision_futures(futures, "rerank"):
+                item = items[index]
+                if result is None:
+                    unscored.append(item)
+                else:
+                    item["vision_score"] = result["score"]
+                    item["vision_reason"] = result["reason"]
+                    scored.append((result["score"], item))
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
     # Python sort is stable, so equal scores keep Depop's order.
     scored.sort(key=lambda pair: pair[0], reverse=True)
 

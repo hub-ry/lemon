@@ -4,10 +4,18 @@ each of three dynamically built Depop searches."""
 import json
 import random
 import re
+import time
 
-from search import search_listings, similar_items
+from search import last_batch_stats, search_listings, search_listings_many, similar_items
 from style_data import style_brands
-from vision import rank_outfits, rerank_pool
+from vision import (
+    VISION_OUTFIT_BUDGET,
+    VISION_RERANK_BUDGET,
+    clear_vision_budget,
+    rank_outfits,
+    rerank_pool,
+    start_vision_budget,
+)
 
 # Outfit slot -> garment word used in the search query.
 GARMENTS = {
@@ -186,6 +194,10 @@ PICK_WINDOW = 8
 # spread to choose from.
 OUTFIT_CANDIDATE_MULTIPLE = 2
 
+# Similar-items crawl: keep it helpful, never let it dominate generate time.
+SIMILAR_CRAWL_BUDGET = 8.0
+SIMILAR_LIMIT = 12
+
 
 def _sample_outfits(
     unseen: dict,
@@ -258,7 +270,11 @@ def build_styled_outfits(
             max_attempts,
             False,
         )
-    ranked = rank_outfits(candidates, ", ".join(styles) or "Default")
+    start_vision_budget(VISION_OUTFIT_BUDGET)
+    try:
+        ranked = rank_outfits(candidates, ", ".join(styles) or "Default")
+    finally:
+        clear_vision_budget()
     kept = ranked[:count]
     for outfit in kept:
         for item in outfit["outfit"].values():
@@ -319,15 +335,41 @@ def _filter_denied(items: list[dict]) -> list[dict]:
     return kept
 
 
-def _crawl_similar(pools: dict, gender: str) -> dict:
+def _crawl_similar(
+    pools: dict,
+    gender: str,
+    budget: float = SIMILAR_CRAWL_BUDGET,
+    on_progress=None,
+) -> dict:
     """Extend each pool with Depop's similar-items feed from its head
     item. The discovery graph feeds outfit candidates; vision can then
-    promote sleepers that text search never ranked."""
-    for slot, items in pools.items():
-        if not items:
-            continue
+    promote sleepers that text search never ranked. Stops when `budget`
+    seconds have elapsed so a hung product page cannot stall Generate.
+    """
+    deadline = time.monotonic() + budget
+    slots = [slot for slot, items in pools.items() if items]
+    for index, slot in enumerate(slots):
+        remaining = deadline - time.monotonic()
+        # A product-page fetch needs a couple of seconds; skip rather than
+        # start a call we already know we cannot finish.
+        if remaining < 1.5:
+            print(
+                f"similar-items crawl stopped after {index} slot(s) "
+                f"(budget {budget:.0f}s)"
+            )
+            break
+        if on_progress is not None:
+            on_progress(f"Finding similar {_slot_label(slot)} {index + 1}/{len(slots)}")
+        items = pools[slot]
         seed = items[0]
-        crawled = similar_items(seed["url"], limit=24)
+        try:
+            crawled = similar_items(seed["url"], limit=SIMILAR_LIMIT)
+        except Exception as exc:
+            print(
+                f"similar-items failed for {slot}: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            continue
         crawled = _filter_wrong_gender(crawled, gender)
         crawled = _filter_denied(crawled)
         style = seed.get("style") or "Default"
@@ -413,79 +455,144 @@ def _classify_title(title: str) -> str | None:
     return None
 
 
+
+
+def _slot_label(slot: str) -> str:
+    """Human slot name for progress text: 'tops', 'bottoms', 'shoes'."""
+    if slot == "brand":
+        return "brands"
+    if slot.endswith("s"):
+        return slot
+    return f"{slot}s"
+
+
+def planned_search_jobs(
+    gender: str = "Unisex",
+    styles: list[str] | None = None,
+) -> list[dict]:
+    """Every Depop search a style generate will issue, in order.
+
+    Style queries are tagged with the slot their garment words imply;
+    brand queries use slot "brand" because titles carry the slot signal.
+    """
+    styles = styles or []
+    gender_term = GENDER_TERMS.get(gender, "")
+    jobs: list[dict] = []
+    for style in styles:
+        for query in STYLE_MAP.get(style, []):
+            slot = _classify_keyword(query)
+            full_query = " ".join(
+                part for part in (gender_term, query) if part
+            )
+            jobs.append({
+                "query": full_query,
+                "expand": True,
+                "slot": slot,
+                "style": style,
+                "kind": "style",
+            })
+        for brand in style_brands(style):
+            full_query = " ".join(
+                part for part in (gender_term, brand) if part
+            )
+            jobs.append({
+                "query": full_query,
+                "expand": False,
+                "slot": "brand",
+                "style": style,
+                "kind": "brand",
+            })
+    return jobs
+
+
 def outfit_candidates_from_styles(
     gender: str = "Unisex",
     styles: list[str] | None = None,
+    on_progress=None,
 ) -> dict:
     """Build slot pools from the STYLE_MAP queries of the picked styles.
 
     Each query is routed to a slot by its garment words, so base layers
     and outerwear both feed the top slot. Slots with no queries fall back
-    to a vintage search for that garment.
+    to a vintage search for that garment. Independent searches run
+    concurrently and read a six-hour disk cache first.
     """
     styles = styles or []
+
+    def progress(message: str) -> None:
+        print(f"[outfit] {message}")
+        if on_progress is not None:
+            on_progress(message)
+
+    jobs = planned_search_jobs(gender, styles)
+    progress(f"Planning {len(jobs)} Depop searches...")
+    started = time.perf_counter()
+    batches = search_listings_many(
+        jobs, sort_by_score=False, on_progress=on_progress
+    )
+    print(
+        f"[outfit] searches finished in {time.perf_counter() - started:.2f}s "
+        f"({len(jobs)} queries)"
+    )
+
     grouped: dict[str, list[list[dict]]] = {slot: [] for slot in GARMENTS}
-    gender_term = GENDER_TERMS.get(gender, "")
-    for style in styles:
-        for query in STYLE_MAP.get(style, []):
+    for job, items in zip(jobs, batches):
+        style = job["style"]
+        if job["kind"] == "style":
             # Route by the query's own words, never by item titles.
-            slot = _classify_keyword(query)
-            full_query = " ".join(
-                part for part in (gender_term, query) if part
+            grouped[job["slot"]].append(
+                _tag_items(items, job["query"], job["slot"], style)
             )
-            grouped[slot].append(
-                _tag_items(
-                    search_listings(full_query, sort_by_score=False),
-                    full_query,
-                    slot,
-                    style,
-                )
-            )
-        for brand in style_brands(style):
-            full_query = " ".join(
-                part for part in (gender_term, brand) if part
-            )
-            brand_items = search_listings(
-                full_query, sort_by_score=False, expand=False
-            )
-            per_slot: dict[str, list[dict]] = {slot: [] for slot in GARMENTS}
-            for item in brand_items:
-                # Brand queries name no garment, so titles carry the slot
-                # signal; unknown garments are dropped, not guessed.
-                slot = _classify_title(item["title"])
-                if slot is None:
-                    continue
-                item["query"] = full_query
-                item["slot"] = slot
-                item["style"] = style
-                per_slot[slot].append(item)
-            for slot in GARMENTS:
-                if per_slot[slot]:
-                    grouped[slot].append(per_slot[slot])
+            continue
+        per_slot: dict[str, list[dict]] = {slot: [] for slot in GARMENTS}
+        for item in items:
+            # Brand queries name no garment, so titles carry the slot
+            # signal; unknown garments are dropped, not guessed.
+            slot = _classify_title(item["title"])
+            if slot is None:
+                continue
+            item["query"] = job["query"]
+            item["slot"] = slot
+            item["style"] = style
+            per_slot[slot].append(item)
+        for slot in GARMENTS:
+            if per_slot[slot]:
+                grouped[slot].append(per_slot[slot])
     pools = {slot: _interleave(groups) for slot, groups in grouped.items()}
     pools = {
         slot: _filter_wrong_gender(items, gender)
         for slot, items in pools.items()
     }
     pools = {slot: _filter_denied(items) for slot, items in pools.items()}
-    pools = _crawl_similar(pools, gender)
+    progress("Looking for similar items...")
+    pools = _crawl_similar(pools, gender, on_progress=on_progress)
     style_label = ", ".join(styles) or "Default"
     for slot, garment in GARMENTS.items():
         pools[slot] = _pad_slot(
             pools[slot], garment, gender, f"{style_label} {slot.capitalize()}"
         )
-    for slot, items in pools.items():
-        for item in items:
-            # Fallback items carry no provenance tag; score them against
-            # the whole style selection.
-            item.setdefault("style", style_label)
-        pools[slot] = rerank_pool(items)
+    # A warm generate already has listing photos and (usually) vision
+    # scores on disk. Do not spend the full 20s budget chasing the few
+    # items the previous run did not get to; apply cached scores and move on.
+    warm = last_batch_stats.get("misses", 1) == 0
+    start_vision_budget(1.0 if warm else VISION_RERANK_BUDGET)
+    try:
+        for slot, items in pools.items():
+            progress(f"Ranking {_slot_label(slot)} with vision...")
+            for item in items:
+                # Fallback items carry no provenance tag; score them against
+                # the whole style selection.
+                item.setdefault("style", style_label)
+            pools[slot] = rerank_pool(items)
+    finally:
+        clear_vision_budget()
     return pools
 
 
 def outfit_candidates_from_keywords(
     gender: str = "Unisex",
     keywords: list[str] | None = None,
+    on_progress=None,
 ) -> dict:
     """Build slot pools directly from Pinterest-style search keywords.
 
@@ -494,11 +601,22 @@ def outfit_candidates_from_keywords(
     query for that garment.
     """
     keywords = keywords or ["vintage clothing"]
+    jobs = [
+        {
+            "query": keyword,
+            "expand": True,
+            "slot": _classify_keyword(keyword),
+        }
+        for keyword in keywords
+    ]
+    batches = search_listings_many(
+        jobs, sort_by_score=True, on_progress=on_progress
+    )
     pools: dict[str, list[dict]] = {slot: [] for slot in GARMENTS}
-    for keyword in keywords:
-        slot = _classify_keyword(keyword)
+    for keyword, job, items in zip(keywords, jobs, batches):
+        slot = job["slot"]
         pools[slot] = _merge_pools(
-            pools[slot], _tag_items(search_listings(keyword), keyword, slot)
+            pools[slot], _tag_items(items, keyword, slot)
         )
     for slot, garment in GARMENTS.items():
         pools[slot] = _pad_slot(
