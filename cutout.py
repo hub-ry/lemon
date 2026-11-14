@@ -668,8 +668,45 @@ def chromatic_dominant(rgb: np.ndarray, keep: np.ndarray) -> list[int] | None:
     return [int(round(v)) for v in med]
 
 
+def sleeveless_score(keep: np.ndarray) -> float:
+    """0..1, higher = a vest / sleeveless silhouette (armhole notches).
+
+    A sweater vest has a solid torso and a gap on both sides in the
+    upper third (the armholes) against its convex hull. An open shirt
+    also leaves a large *center* gap, so that is not scored as sleeveless.
+    """
+    if keep is None or not np.any(keep):
+        return 0.0
+    from skimage.morphology import convex_hull_image
+
+    rows = np.nonzero(keep.any(axis=1))[0]
+    cols = np.nonzero(keep.any(axis=0))[0]
+    if rows.size < 20 or cols.size < 20:
+        return 0.0
+    y0, y1, x0, x1 = int(rows[0]), int(rows[-1]), int(cols[0]), int(cols[-1])
+    height, width = y1 - y0 + 1, x1 - x0 + 1
+    roi = keep[y0:y1 + 1, x0:x1 + 1]
+    hull = convex_hull_image(roi)
+    gap = hull & ~roi
+    band = slice(int(0.12 * height), int(0.48 * height))
+    left = gap[band, : max(1, int(0.35 * width))]
+    right = gap[band, int(0.65 * width):]
+    mid = gap[band, int(0.25 * width):int(0.75 * width)]
+    if left.size == 0 or right.size == 0:
+        return 0.0
+    left_m, right_m, mid_m = float(left.mean()), float(right.mean()), float(mid.mean())
+    if mid_m >= 0.08:
+        return 0.0
+    both = (left_m * right_m) ** 0.5
+    if left_m < 0.035 or right_m < 0.035:
+        return 0.0
+    if both >= 0.05:
+        return 1.0 if both >= 0.07 else 0.7
+    return 0.0
+
+
 def item_cutout_look(item: dict, slot: str) -> dict | None:
-    """folded / sheer / dominant color from a cached cutout, or None."""
+    """folded / sheer / dominant color / sleeveless from a cached cutout, or None."""
     url = item.get("image_url") or ""
     if not url:
         return None
@@ -689,6 +726,7 @@ def item_cutout_look(item: dict, slot: str) -> dict | None:
     return {
         "folded": folded_score(keep) if slot == "bottom" else 0.0,
         "sheer": sheer_score(keep, rgb) if slot == "bottom" else 0.0,
+        "sleeveless": sleeveless_score(keep) if slot in {"top", "layer", ""} else 0.0,
         "dominant": chromatic_dominant(rgb, keep),
     }
 

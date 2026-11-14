@@ -10,7 +10,7 @@ import time
 from search import last_batch_stats, search_listings, search_listings_many, similar_items
 from style_data import formulas_for, style_brands
 from slots import classify_keyword, classify_slot, garment_kind
-from layers import can_layer, assign_layers
+from layers import assign_layers, can_layer, needs_undershirt, resolved_kind
 from principles import folded_level, outfit_features, passes, price_warning
 from sizing import outfit_size_penalty, size_penalty, slot_fit
 from vision import (
@@ -250,7 +250,7 @@ def _item_fits_spec(item: dict, slot: str, spec: dict) -> bool:
     if actual != expected:
         return False
     kinds = spec.get("kinds") or ()
-    if kinds and garment_kind(item) not in kinds:
+    if kinds and resolved_kind(item) not in kinds:
         return False
     if size_penalty(item, slot) is None:
         return False
@@ -319,6 +319,35 @@ def _maybe_add_layer(pieces: dict, top_pool: list[dict], used: set[str]) -> dict
     return layered
 
 
+def _ensure_layer(pieces: dict, top_pool: list[dict], used: set[str]) -> dict | None:
+    """If the visible top needs an undershirt, pick one or drop the fit.
+
+    Formulas such as da-vest already include the inner slot; this covers
+    vest/jacket/coat tops that landed in a 3-piece formula (da-knit,
+    basic-3). Returns None when no legal undershirt is available so the
+    caller can skip, rather than keeping a bare vest.
+    """
+    if "layer" in pieces:
+        return pieces
+    top = pieces.get("top")
+    if not top:
+        return pieces
+    if not needs_undershirt(top):
+        return _maybe_add_layer(pieces, top_pool, used)
+    for candidate in top_pool:
+        url = candidate.get("url")
+        if not url or url in used or url == top.get("url"):
+            continue
+        if not can_layer(top, candidate):
+            continue
+        layered = {"top": candidate, "layer": top}
+        layered.update({k: v for k, v in pieces.items() if k != "top"})
+        if outfit_size_penalty(layered) is None or not passes(layered):
+            continue
+        return layered
+    return None
+
+
 def build_styled_outfits(
     pool: dict,
     styles: list[str],
@@ -368,7 +397,9 @@ def build_styled_outfits(
             if not passes(pieces):
                 continue
             if "layer" not in pieces:
-                pieces = _maybe_add_layer(pieces, pool.get("top", []), used)
+                pieces = _ensure_layer(pieces, pool.get("top", []), used)
+                if pieces is None:
+                    continue
             size_status = {
                 slot: slot_fit(item, slot) for slot, item in pieces.items()
             }

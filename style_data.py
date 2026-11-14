@@ -36,6 +36,24 @@ STYLE_DATA: dict[str, dict] = {
                 },
             },
             {
+                "id": "da-vest",
+                "slots": {
+                    "layer": {"kinds": ["vest"]},
+                    "top": {"kinds": ["dress_shirt"]},
+                    "bottom": {"kinds": ["trouser", "chino"]},
+                    "shoes": {"kinds": ["loafer", "oxford", "brogue", "derby"]},
+                },
+            },
+            {
+                "id": "da-cardigan",
+                "slots": {
+                    "layer": {"kinds": ["cardigan"]},
+                    "top": {"kinds": ["dress_shirt"]},
+                    "bottom": {"kinds": ["trouser", "chino"]},
+                    "shoes": {"kinds": ["loafer", "oxford", "brogue", "derby"]},
+                },
+            },
+            {
                 "id": "da-knit",
                 "slots": {
                     "top": {"kinds": ["knit"]},
@@ -87,6 +105,15 @@ STYLE_DATA: dict[str, dict] = {
                 },
             },
             {
+                "id": "sw-vest",
+                "slots": {
+                    "layer": {"kinds": ["vest"]},
+                    "top": {"kinds": ["tee"]},
+                    "bottom": {"kinds": ["jean", "cargo"]},
+                    "shoes": {"kinds": ["sneaker"]},
+                },
+            },
+            {
                 "id": "sw-flannel",
                 "slots": {
                     "layer": {"kinds": ["overshirt"]},
@@ -106,7 +133,8 @@ STYLE_DATA: dict[str, dict] = {
             {
                 "id": "sw-overshirt",
                 "slots": {
-                    "top": {"kinds": ["overshirt", "open_jacket"]},
+                    "layer": {"kinds": ["overshirt", "open_jacket"]},
+                    "top": {"kinds": ["tee", "henley"]},
                     "bottom": {"kinds": ["jean", "cargo"]},
                     "shoes": {"kinds": ["sneaker", "boot"]},
                 },
@@ -128,6 +156,15 @@ COMBO_FORMULAS = [
         },
     },
     {
+        "id": "combo-vest-jean",
+        "slots": {
+            "layer": {"kinds": ["vest", "cardigan"]},
+            "top": {"kinds": ["tee", "dress_shirt"]},
+            "bottom": {"kinds": ["jean"]},
+            "shoes": {"kinds": ["loafer", "boot", "sneaker"]},
+        },
+    },
+    {
         "id": "combo-knit-jean",
         "slots": {
             "top": {"kinds": ["knit"]},
@@ -138,7 +175,8 @@ COMBO_FORMULAS = [
     {
         "id": "combo-utility",
         "slots": {
-            "top": {"kinds": ["open_jacket", "closed_outer", "long_coat"]},
+            "layer": {"kinds": ["open_jacket", "long_coat"]},
+            "top": {"kinds": ["tee", "dress_shirt", "henley"]},
             "bottom": {"kinds": ["trouser", "chino", "jean"]},
             "shoes": {"kinds": ["loafer", "boot", "sneaker"]},
         },

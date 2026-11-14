@@ -26,6 +26,9 @@ from principles import (
     sheer_pants_clash,
     statement_clash,
     tailoring_clash,
+    undershirt_clash,
+    all_black_brown_shoes_clash,
+    comment_sentiment,
 )
 
 
@@ -287,6 +290,136 @@ class DownvotedFitsTest(unittest.TestCase):
         # The knit had no comment; the four named rules need not reject it.
         self.assertIn("academia-knit", found)
 
+
+
+class UndershirtRuleTest(unittest.TestCase):
+    def test_bare_vest_or_jacket_drops_but_vest_over_oxford_passes(self):
+        # "we need an undershirt with any vest or sleeveless thing that
+        # isn't like beachwear"
+        vest = item(
+            "Chaps men's black jumper",
+            url="https://www.depop.com/products/fug8hebins-black-chaps-cotton-sweater-vest-b514/",
+        )
+        bare = {
+            "top": vest,
+            "bottom": item("Banana republic men's black trousers", "bottom"),
+            "shoes": item("Black loafers", "shoes"),
+        }
+        self.assertIn("undershirt", drop_reasons(bare))
+        self.assertIsNotNone(undershirt_clash(bare))
+        layered = {
+            "layer": vest,
+            "top": item("Brooks brothers oxford button-down shirt"),
+            "bottom": item("Banana republic men's black trousers", "bottom"),
+            "shoes": item("Black loafers", "shoes"),
+        }
+        self.assertIsNone(undershirt_clash(layered))
+        self.assertNotIn("undershirt", drop_reasons(layered))
+
+        jacket = {
+            "top": item("American eagle men's tan and brown jacket"),
+            "bottom": item("Old navy men's black trousers", "bottom"),
+            "shoes": item("Black loafers", "shoes"),
+        }
+        self.assertIn("undershirt", drop_reasons(jacket))
+
+    def test_sleeved_knit_does_not_need_an_undershirt(self):
+        pieces = {
+            "top": item("Navy merino jumper"),
+            "bottom": item("Charcoal trousers", "bottom"),
+            "shoes": item("Brown loafers", "shoes"),
+        }
+        self.assertIsNone(undershirt_clash(pieces))
+
+    def test_tartan_pants_plus_black_vest_and_shirt_is_one_statement(self):
+        # Ryan's Club Room fit: tartan trousers + black vest is fine
+        # under the statement rule once an undershirt is in the stack.
+        pieces = {
+            "layer": item(
+                "Club room men's vintage black preppy jumper",
+                "layer",
+                url="https://www.depop.com/products/x-sweater-vest-cd74/",
+            ),
+            "top": item("White oxford button-down shirt"),
+            "bottom": item(
+                "Brooks brothers men's navy and blue trousers",
+                "bottom",
+                url="https://www.depop.com/products/x-brooks-brothers-regent-fit-tartan-8e66/",
+            ),
+            "shoes": item("Cole haan brown loafers", "shoes"),
+        }
+        self.assertTrue(is_statement_piece(pieces["bottom"], "bottom"))
+        self.assertFalse(is_statement_piece(pieces["layer"], "layer"))
+        self.assertFalse(is_statement_piece(pieces["top"], "top"))
+        self.assertNotIn("statement", drop_reasons(pieces))
+        self.assertIsNone(undershirt_clash(pieces))
+        self.assertEqual(len(pieces), 4)
+
+
+class AllBlackBrownShoesTest(unittest.TestCase):
+    def test_all_black_with_brown_loafers_drops(self):
+        # "if a fit is all black don't choose brown shoes."
+        pieces = {
+            "layer": item(
+                "Chaps men's black jumper",
+                "layer",
+                url="https://www.depop.com/products/fug8hebins-black-chaps-cotton-sweater-vest-b514/",
+            ),
+            "top": item("Black t-shirt"),
+            "bottom": item("Banana republic men's black trousers", "bottom"),
+            "shoes": item("Chaps brown loafers", "shoes"),
+        }
+        self.assertIsNotNone(all_black_brown_shoes_clash(pieces))
+        self.assertIn("all_black_brown_shoes", drop_reasons(pieces))
+
+    def test_black_clothes_with_black_shoes_pass(self):
+        pieces = {
+            "top": item("Black jumper"),
+            "bottom": item("Black trousers", "bottom"),
+            "shoes": item("Black loafers", "shoes"),
+        }
+        self.assertIsNone(all_black_brown_shoes_clash(pieces))
+
+    def test_navy_top_with_brown_shoes_is_not_all_black(self):
+        pieces = {
+            "top": item("Navy merino jumper"),
+            "bottom": item("Black trousers", "bottom"),
+            "shoes": item("Brown loafers", "shoes"),
+        }
+        self.assertIsNone(all_black_brown_shoes_clash(pieces))
+
+    def test_near_black_navy_photo_counts_as_black(self):
+        # Banana Republic "black" trousers photographed as [16, 16, 48].
+        pieces = {
+            "top": item("Chaps men's black jumper"),
+            "bottom": item(
+                "Banana republic men's black trousers",
+                "bottom",
+                _look={"dominant": [16, 16, 48]},
+            ),
+            "shoes": item("Chaps brown loafers", "shoes"),
+        }
+        self.assertIsNotNone(all_black_brown_shoes_clash(pieces))
+        self.assertIn("all_black_brown_shoes", drop_reasons(pieces))
+
+
+class CommentSentimentTest(unittest.TestCase):
+    def test_unique_top_is_a_positive_note(self):
+        text = (
+            "need undershirt, really unique top piece that i like, i think "
+            "you should remmeber that if a peice stands outthat much maybe "
+            "keep thre rest basic like you did here."
+        )
+        sent = comment_sentiment(text)
+        self.assertTrue(sent["positive"])
+        self.assertIn("unique_piece", sent["themes"])
+        self.assertIn("keep_rest_basic", sent["themes"])
+        self.assertIn("undershirt", sent["themes"])
+        self.assertEqual(sent["raw"], text)
+
+    def test_dont_like_is_not_positive(self):
+        sent = comment_sentiment("I don't like to see folded pants")
+        self.assertFalse(sent["positive"])
 
 if __name__ == "__main__":
     unittest.main()

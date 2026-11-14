@@ -2,7 +2,7 @@
 
 import unittest
 
-from layers import assign_layers, can_layer, classify, is_plain_tee
+from layers import assign_layers, can_layer, classify, is_plain_tee, is_vest, needs_undershirt
 
 
 def top(title, url=None, **extra):
@@ -24,6 +24,7 @@ class ClassifyTest(unittest.TestCase):
             "Carhartt hoodie": "closed_outer",
             "Levi's denim jacket": "open_jacket",
             "Merino turtleneck sweater": "knit",
+            "Navy merino cardigan": "cardigan",
         }
         for title, kind in cases.items():
             self.assertEqual(classify(top(title)), kind, title)
@@ -54,6 +55,20 @@ class ClassifyTest(unittest.TestCase):
         self.assertFalse(is_plain_tee(top("Vintage band tour t-shirt black")))
 
 
+    def test_vest_from_url_slug_even_when_title_says_jumper(self):
+        chaps = top(
+            "Chaps men's black jumper",
+            url="https://www.depop.com/products/fug8hebins-black-chaps-cotton-sweater-vest-b514/",
+        )
+        self.assertEqual(classify(chaps), "vest")
+        self.assertTrue(is_vest(chaps))
+        self.assertTrue(needs_undershirt(chaps))
+
+    def test_beachwear_tank_is_exempt(self):
+        tank = top("Men's white beach tank top")
+        self.assertFalse(needs_undershirt(tank))
+
+
 class PairingTest(unittest.TestCase):
     def test_real_pairs(self):
         self.assertTrue(can_layer(top("Wool blazer"), top("White oxford shirt")))
@@ -66,7 +81,11 @@ class PairingTest(unittest.TestCase):
         self.assertFalse(can_layer(top("Wool blazer"), top("Plain black t-shirt")))
         self.assertFalse(can_layer(top("Flannel shirt"), top("Graphic band t-shirt")))
         self.assertFalse(can_layer(top("Grey hoodie"), top("White oxford shirt")))
-        self.assertFalse(can_layer(top("Men's black jacket"), top("White t-shirt")))
+        # A generic jacket now needs an undershirt and may sit over a plain tee.
+        self.assertTrue(can_layer(top("Men's black jacket"), top("White t-shirt")))
+        self.assertTrue(needs_undershirt(top("American eagle men's tan and brown jacket")))
+        self.assertTrue(can_layer(top("Wool sweater vest"), top("White oxford button down")))
+        self.assertTrue(can_layer(top("Wool sweater vest"), top("Plain black t-shirt")))
 
     def test_assign_layers(self):
         tee = top("Plain white t-shirt")

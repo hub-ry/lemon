@@ -656,14 +656,17 @@ def backfill_gallery_features(force: bool = False) -> int:
             conn.row_factory = sqlite3.Row
             for table in ("outfit_votes", "outfit_comments"):
                 for row in conn.execute(f"SELECT * FROM {table}"):
-                    rows.append({
+                    rec = {
                         "table": table,
                         "outfit_hash": row["outfit_hash"],
                         "item_urls": json.loads(row["item_urls"] or "[]"),
                         "items": json.loads(row["items"] or "[]"),
                         "styles": json.loads(row["styles"] or "[]"),
                         "formula": row["formula"] or "",
-                    })
+                    }
+                    if table == "outfit_comments":
+                        rec["comment"] = row["comment"] or ""
+                    rows.append(rec)
     else:
         rows = rows_missing_features()
     updated = 0
@@ -674,6 +677,9 @@ def backfill_gallery_features(force: bool = False) -> int:
             formula=row.get("formula") or "",
             styles=row.get("styles") or [],
         )
+        if row.get("table") == "outfit_comments":
+            from principles import comment_sentiment
+            features["comment_sentiment"] = comment_sentiment(row.get("comment") or "")
         if not features:
             continue
         update_features(row["table"], row["outfit_hash"], features)
@@ -962,10 +968,14 @@ def render() -> None:
             )
             st.rerun()
         if event.get("action") == "comment" and fit is not None:
+            from principles import comment_sentiment
+            note = str(event.get("comment") or "")
+            features = dict(_snapshot(fit))
+            features["comment_sentiment"] = comment_sentiment(note)
             save_comment(
                 urls=urls,
-                comment=str(event.get("comment") or ""),
-                features=_snapshot(fit),
+                comment=note,
+                features=features,
                 items=fit.get("items") or [],
                 styles=fit.get("styles") or [],
                 formula=fit.get("formula") or fit.get("name") or "",

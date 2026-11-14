@@ -148,9 +148,15 @@ _KIND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         r"barn jacket|harrington|leather jacket|suede jacket",
         re.I,
     )),
+    ("vest", re.compile(
+        r"sweater[- ]?vest|jumper vest|knit vest|sleeveless|"
+        r"(?<![a-z])vests?(?![a-z])",
+        re.I,
+    )),
+    ("cardigan", re.compile(r"\bcardigans?\b", re.I)),
     ("knit", re.compile(
-        r"sweater|jumper|cardigan|knit|turtleneck|roll ?neck|"
-        r"mock ?neck|pullover|sweater vest",
+        r"sweater|jumper|knit|turtleneck|roll ?neck|"
+        r"mock ?neck|pullover",
         re.I,
     )),
     ("dress_shirt", re.compile(
@@ -159,7 +165,8 @@ _KIND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         re.I,
     )),
     ("polo", re.compile(r"\bpolos?\b", re.I)),
-    ("tee", re.compile(r"t-shirt|tshirt|\btee\b|tees\b", re.I)),
+    ("henley", re.compile(r"\bhenleys?\b", re.I)),
+    ("tee", re.compile(r"t-shirt|tshirt|\btee\b|tees\b|long[- ]sleeve tee", re.I)),
     ("cargo", re.compile(r"\bcargos?\b", re.I)),
     ("jogger", re.compile(r"jogger|sweatpant|tracksuit", re.I)),
     ("chino", re.compile(r"\bchinos?\b", re.I)),
@@ -184,7 +191,7 @@ DRESSY_SHIRT_RE = re.compile(
 
 TOP_KINDS = {
     "closed_outer", "long_coat", "blazer", "overshirt", "open_jacket",
-    "knit", "dress_shirt", "polo", "tee",
+    "vest", "cardigan", "knit", "dress_shirt", "polo", "henley", "tee",
 }
 BOTTOM_KINDS = {"cargo", "jogger", "chino", "jean", "trouser", "short"}
 SHOE_KINDS = {"loafer", "oxford", "brogue", "derby", "boot", "sneaker"}
@@ -204,13 +211,15 @@ def garment_kind(item: dict | str) -> str | None:
         allowed = BOTTOM_KINDS
     elif slot == "top":
         allowed = TOP_KINDS
-    # Title first, then category, then the listing URL slug.
-    # Never the search query or a vision caption.
-    for source in (title, category, listing_slug(item)):
-        if not source:
+    # Specific kinds first (vest before jumper/knit), each checked in
+    # the title, then category, then the listing URL slug. Never the
+    # search query or a vision caption. This way a title of "jumper"
+    # with a "sweater-vest" slug is a vest, not a knit.
+    for kind, pattern in _KIND_PATTERNS:
+        if allowed is not None and kind not in allowed:
             continue
-        for kind, pattern in _KIND_PATTERNS:
-            if allowed is not None and kind not in allowed:
+        for source in (title, category, listing_slug(item)):
+            if not source:
                 continue
             if pattern.search(source):
                 # "Nike Blazer Low" is a sneaker, not a blazer.

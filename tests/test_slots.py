@@ -80,5 +80,15 @@ class KindTest(unittest.TestCase):
         from slots import listing_slug
         self.assertNotIn("ignored", listing_slug(jacket))
 
+    def test_sweater_vest_slug_wins_over_jumper_title(self):
+        item = {
+            "title": "Chaps men's black jumper",
+            "url": "https://www.depop.com/products/fug8hebins-black-chaps-cotton-sweater-vest-b514/?q=jumper",
+        }
+        self.assertEqual(garment_kind(item), "vest")
+        from slots import listing_slug
+        self.assertNotIn("jumper?q", listing_slug(item))
+        self.assertEqual(garment_kind({"title": "Merino turtleneck jumper"}), "knit")
+
 if __name__ == "__main__":
     unittest.main()

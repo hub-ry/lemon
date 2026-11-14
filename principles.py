@@ -22,6 +22,17 @@ votes and comments (2026-11-14):
 
 Folded-pant photos are also dropped (or deprioritized) via the cutout
 quality score; that is the other half of the tailoring comment.
+
+Later Gallery feedback (2026-11-14, after 23:20 UTC):
+
+- undershirt: any sweater vest, sleeveless knit/top, or jacket /
+  overshirt / cardigan / coat must have an under layer (beachwear /
+  tank / swim excepted). "we need an undershirt with any vest or
+  sleeveless thing that isn't like beachwear." Formulas pick the
+  inner layer rather than just rejecting.
+- all_black_brown_shoes: an all-black (or near-black) top+bottom+layer
+  must not get brown, tan, or burgundy shoes. "if a fit is all black
+  don't choose brown shoes."
 Borderline fits are left for Ryan to vote on.
 Navy + brown and forest + burgundy are harmonious earth palettes.
 """
@@ -31,7 +42,7 @@ from __future__ import annotations
 import re
 
 from slots import garment_kind, listing_signals, listing_text
-from layers import classify
+from layers import classify, needs_undershirt
 
 # --- patterns --------------------------------------------------------------
 
@@ -304,6 +315,9 @@ def _signals(item: dict) -> str:
 
 
 def _look(item: dict, slot: str) -> dict | None:
+    cached = item.get("_look")
+    if cached is not None:
+        return cached
     try:
         from cutout import item_cutout_look
         return item_cutout_look(item, slot)
@@ -559,6 +573,93 @@ def folded_pants_clash(pieces: dict) -> str | None:
     return None
 
 
+def undershirt_clash(pieces: dict) -> str | None:
+    """A vest, sleeveless knit, jacket, overshirt, cardigan, or coat
+    must have an under layer.
+
+    Ryan: "we need an undershirt with any vest or sleeveless thing that
+    isn't like beachwear"; "need undershirt for sleeveless item";
+    "need undershirt" (on a corduroy jacket and on knit vests).
+    """
+    if "layer" in pieces and "top" in pieces:
+        return None
+    top = pieces.get("top") or pieces.get("layer")
+    if top and needs_undershirt(top):
+        return "outer needs an undershirt"
+    return None
+
+
+
+def _near_black_family(item: dict, slot: str, family: str) -> str:
+    """Very dark navy on a garment photo reads as black.
+
+    Banana Republic trousers titled 'black' came back as navy from a
+    [16, 16, 48] cutout; Ryan still called that fit all black. Mid or
+    titled navy stays navy so a navy knit + brown shoes is allowed.
+    """
+    if family != "navy":
+        return family
+    look = _look(item, slot)
+    rgb = (look or {}).get("dominant") or []
+    if len(rgb) >= 3 and max(int(rgb[0]), int(rgb[1]), int(rgb[2])) <= 60:
+        return "black"
+    titles = title_families(item)
+    if titles == {"black"}:
+        return "black"
+    return family
+
+
+def all_black_brown_shoes_clash(pieces: dict) -> str | None:
+    """If the clothes are all black / near-black, don't pick brown shoes.
+
+    Ryan: "if a fit is all black don't choose brown shoes."
+    """
+    shoe = pieces.get("shoes")
+    if not shoe:
+        return None
+    clothing_slots = [slot for slot in ("top", "layer", "bottom") if slot in pieces]
+    if len(clothing_slots) < 2:
+        return None
+    families = []
+    for slot in clothing_slots:
+        info = _piece_family(pieces[slot], slot)
+        if not info:
+            return None
+        families.append(_near_black_family(pieces[slot], slot, info[1]))
+    if not all(family == "black" for family in families):
+        return None
+    shoe_info = _piece_family(shoe, "shoes")
+    if shoe_info and shoe_info[1] in {"brown", "tan", "burgundy", "red"}:
+        return f"all-black fit with {shoe_info[1]} shoes"
+    return None
+
+
+def comment_sentiment(text: str) -> dict:
+    """Lightweight themes from a Gallery comment for a later learner.
+
+    Positive notes such as a 'really unique top piece' with basics
+    reinforce the statement rule and are stored as-is (raw text plus
+    themes). No extra picker code is driven off this.
+    """
+    raw = text or ""
+    lower = raw.lower()
+    # Don't treat "don't like" / "i don't like" as positive.
+    positive = bool(
+        re.search(r"\b(i like|i love|really unique|stands out|very solid|decent outfit)\b", lower)
+        and not re.search(r"\b(don't like|do not like|hate)\b", lower)
+    )
+    themes = []
+    if re.search(r"unique|stands out", lower):
+        themes.append("unique_piece")
+    if re.search(r"keep .{0,10}rest basic|rest of the fit should be more boring", lower):
+        themes.append("keep_rest_basic")
+    if re.search(r"undershirt|sleeveless|vest", lower):
+        themes.append("undershirt")
+    if re.search(r"all black|brown shoes", lower):
+        themes.append("all_black_brown_shoes")
+    return {"positive": positive, "themes": themes, "raw": raw}
+
+
 def item_features(slot: str, item: dict) -> dict:
     look = _look(item, slot)
     return {
@@ -604,6 +705,8 @@ def outfit_features(pieces: dict, *, formula: str = "", styles: list[str] | None
         "sandwiching": sandwiching_clash(pieces),
         "sheer_pants": sheer_pants_clash(pieces),
         "folded_pants": folded_pants_clash(pieces),
+        "undershirt": undershirt_clash(pieces),
+        "all_black_brown_shoes": all_black_brown_shoes_clash(pieces),
     }
 
 
@@ -643,6 +746,10 @@ def drop_reasons(pieces: dict) -> list[str]:
         reasons.append("sheer_pants")
     if folded_pants_clash(pieces):
         reasons.append("folded_pants")
+    if undershirt_clash(pieces):
+        reasons.append("undershirt")
+    if all_black_brown_shoes_clash(pieces):
+        reasons.append("all_black_brown_shoes")
     return reasons
 
 
