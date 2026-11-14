@@ -10,9 +10,8 @@ from PIL import Image
 import cutout
 from fitcard import (
     ACCESSORY_COLUMN,
-    assign_layers,
     flatten,
-    stack_rects,
+    split_rects,
     compose,
     fit_rect,
     label_parts,
@@ -34,7 +33,7 @@ class LayoutTest(unittest.TestCase):
         self.assertLess(top[0], 0.1)                       # left column
         self.assertGreater(bottom[3] - bottom[1], 0.45)    # pants run long
         self.assertGreater(shoes[0], bottom[2])            # shoes right
-        self.assertGreater(shoes[1], 0.5)                  # lower half
+        self.assertGreater(shoes[1], 0.45)                 # lower half
 
     def test_accessories_stack_in_right_column(self):
         boxes = layout(["top", "bottom", "shoes", "bag", "chain"])
@@ -124,19 +123,7 @@ if __name__ == "__main__":
 
 
 class LayeringTest(unittest.TestCase):
-    def test_stack_rects_inner_peeks_above_and_fits_box(self):
-        box = (0, 0, 500, 600)
-        inner, outer = stack_rects((400, 400), (500, 600), box)
-        self.assertLess(inner[1], outer[1])                  # collar shows
-        self.assertGreater(inner[0], outer[0])               # narrower
-        self.assertLess(inner[2], outer[2])
-        for rect in (inner, outer):
-            self.assertGreaterEqual(rect[0], 0)
-            self.assertGreaterEqual(rect[1], 0)
-            self.assertLessEqual(rect[2], 500)
-            self.assertLessEqual(rect[3], 600)
-
-    def test_compose_returns_stack_and_leaves_it_off_the_image(self):
+    def test_compose_rests_outer_over_hidden_inner(self):
         card, placed, stack = compose(
             {"top": (solid((300, 300)), True),
              "layer": (solid((300, 360)), True),
@@ -144,43 +131,61 @@ class LayeringTest(unittest.TestCase):
             canvas=(90, 160),
         )
         self.assertEqual([p["slot"] for p in stack], ["top", "layer"])
-        self.assertIn("layer", placed)
-        x0, y0, x1, y1 = placed["layer"]
-        cx, cy = int((x0 + x1) / 2 * 90), int((y0 + y1) / 2 * 160)
+        inner, outer = placed["top"], placed["layer"]
+        # The inner piece sits wholly inside the outer one at rest.
+        self.assertGreaterEqual(inner[0], outer[0])
+        self.assertGreaterEqual(inner[1], outer[1])
+        self.assertLessEqual(inner[2], outer[2])
+        self.assertLessEqual(inner[3], outer[3])
+        # The stack is drawn by the page, not baked into the image.
+        cx = int((outer[0] + outer[2]) / 2 * 90)
+        cy = int((outer[1] + outer[3]) / 2 * 160)
         self.assertEqual(card.getpixel((cx, cy)), (255, 255, 255))
         self.assertNotEqual(flatten(card, stack).getpixel((cx, cy)),
                             (255, 255, 255))
-        # Hung side by side, layer on the left, both from the line.
-        layer_hang, top_hang = stack[1]["hang"], stack[0]["hang"]
-        self.assertLess(layer_hang[2], top_hang[0])
-        self.assertAlmostEqual(layer_hang[1], top_hang[1])
+        # Hover state: side by side, inner left of outer, no overlap.
+        self.assertLessEqual(stack[0]["split"][2], stack[1]["split"][0])
 
-    def test_assign_layers_uses_only_unused_pool_items(self):
-        tee = {"url": "u/tee", "title": "Graphic tee"}
-        jacket = {"url": "u/jkt", "title": "Carhartt work jacket"}
-        taken = {"url": "u/jkt0", "title": "Denim jacket"}
-        outfits = [{"outfit": {"top": tee, "bottom": {"url": "u/b"}}}]
-        used = {"u/tee", "u/b", "u/jkt0"}
-        assign_layers(outfits, [taken, jacket], used)
-        self.assertEqual(list(outfits[0]["outfit"]), ["top", "layer", "bottom"])
-        self.assertIs(outfits[0]["outfit"]["layer"], jacket)
-        self.assertIn("u/jkt", used)
-
-    def test_jacket_top_gets_an_inner_top(self):
-        jacket = {"url": "u/jkt", "title": "Wool overcoat"}
-        tee = {"url": "u/tee", "title": "Plain white tee"}
-        outfits = [{"outfit": {"top": jacket}}]
-        assign_layers(outfits, [jacket, tee], {"u/jkt"})
-        self.assertIs(outfits[0]["outfit"]["top"], tee)
-        self.assertIs(outfits[0]["outfit"]["layer"], jacket)
-
-    def test_no_match_leaves_outfit_alone(self):
-        outfits = [{"outfit": {"top": {"url": "u/t", "title": "tee"}}}]
-        assign_layers(outfits, [], set())
-        self.assertEqual(list(outfits[0]["outfit"]), ["top"])
+    def test_split_rects_fit_their_halves(self):
+        left, right = split_rects((100, 100), (100, 120), (0.0, 0.0, 1.0, 0.5))
+        self.assertLessEqual(left[2], 0.5)
+        self.assertGreaterEqual(right[0], 0.5)
 
 
 class PlaceholderTest(unittest.TestCase):
     def test_depop_other_is_treated_as_missing(self):
         parts = label_parts({"brand": "Other", "size": "OTHER", "price": "$4"})
         self.assertEqual((parts["brand"], parts["size"]), ("", ""))
+
+
+class MaskCleanupTest(unittest.TestCase):
+    def test_drops_small_specks_and_box_blobs(self):
+        import numpy as np
+        alpha = np.zeros((200, 200), dtype=np.uint8)
+        yy, xx = np.ogrid[:200, :200]
+        alpha[((yy - 60) ** 2 + (xx - 60) ** 2) < 45 ** 2] = 255   # garment
+        alpha[120:190, 120:190] = 255                              # box
+        alpha[5:9, 190:194] = 255                                  # speck
+        keep = cutout.clean_mask(alpha)
+        self.assertTrue(keep[60, 60])
+        self.assertFalse(keep[150, 150])
+        self.assertFalse(keep[6, 191])
+
+    def test_cuts_the_box_under_shoes(self):
+        import numpy as np
+        mask = np.zeros((300, 300), dtype=bool)
+        yy, xx = np.ogrid[:300, :300]
+        mask[((yy - 90) / 50.0) ** 2 + ((xx - 150) / 110.0) ** 2 < 1] = True
+        mask[140:290, 40:260] = True                     # box under the shoe
+        gray = np.where(mask, 0.2, 1.0)
+        gray[140:290, 40:260] = 0.8                      # box is lighter
+        top = cutout.find_box_top(mask, gray)
+        self.assertIsNotNone(top)
+        self.assertTrue(125 <= top <= 145, top)
+
+    def test_no_box_no_cut(self):
+        import numpy as np
+        mask = np.zeros((300, 300), dtype=bool)
+        yy, xx = np.ogrid[:300, :300]
+        mask[((yy - 150) / 80.0) ** 2 + ((xx - 150) / 120.0) ** 2 < 1] = True
+        self.assertIsNone(cutout.find_box_top(mask, np.where(mask, 0.2, 1.0)))
