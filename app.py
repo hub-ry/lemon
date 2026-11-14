@@ -235,13 +235,19 @@ def ai_cleaned_slots(outfit: dict) -> tuple[str, ...]:
         url = item.get("image_url")
         if not url:
             continue
-        problems = quality_problems(cached_score(url, kind=_cutout_kind(slot)))
+        kind = _cutout_kind(slot)
+        if cache_path(url, kind=kind).exists():
+            problems = quality_problems(cached_score(url, kind=kind))
+        else:
+            # Background removal failed outright (nothing worth keeping),
+            # so the card is showing the raw listing photo.
+            problems = ["failed"]
         if not problems:
             continue
         if replacement_path(url).exists():
             slots.append(slot)
         else:
-            enqueue(url, _cutout_kind(slot), problems)
+            enqueue(url, kind, problems)
     return tuple(slots)
 
 

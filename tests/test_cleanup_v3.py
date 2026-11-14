@@ -133,6 +133,17 @@ class QualityScoreTest(unittest.TestCase):
         rgb[360:390, 50:150] = (15, 15, 15)        # black shoes below
         self.assertIn("worn", cutout.quality_problems(cutout.score_mask(keep, rgb, "bottoms")))
 
+    def test_shoes_on_a_seated_person_are_flagged(self):
+        rgb = np.full((400, 300, 3), (240, 240, 240), dtype=np.uint8)
+        keep = np.zeros((400, 300), dtype=bool)
+        keep[340:390, 60:240] = True
+        rgb[340:390, 60:240] = (20, 20, 20)        # just a pair of shoes
+        self.assertNotIn("worn", cutout.quality_problems(cutout.score_mask(keep, rgb, "shoes")))
+        keep[40:340, 100:200] = True
+        rgb[40:340, 100:200] = (60, 60, 70)        # trousers and jumper
+        rgb[40:100, 120:180] = SKIN                # face
+        self.assertIn("worn", cutout.quality_problems(cutout.score_mask(keep, rgb, "shoes")))
+
     def test_score_is_saved_beside_the_cutout(self):
         with tempfile.TemporaryDirectory() as tmp:
             photo = Image.new("RGB", (200, 200), "red")

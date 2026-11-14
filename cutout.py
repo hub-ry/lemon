@@ -426,6 +426,18 @@ def score_mask(keep: np.ndarray, rgb: np.ndarray | None, kind: str = "garment") 
     worn = 0.0
     if rgb is not None and kind == "bottoms":
         worn = _worn_score(keep, rgb)
+    if rgb is not None and kind == "shoes":
+        # A pair of shoes is wider than tall. A tall shoe "cutout" with
+        # skin anywhere in it is a person wearing them.
+        rows = np.nonzero(keep.any(axis=1))[0]
+        cols = np.nonzero(keep.any(axis=0))[0]
+        tall = (rows[-1] - rows[0]) > SHOES_TALL * (cols[-1] - cols[0])
+        lab = _lab(rgb)
+        own = np.median(lab[keep], axis=0)
+        apart = np.linalg.norm(lab - own, axis=-1) > SKIN_APART_DELTA_E
+        loose_skin = (skin_pixels(rgb, keep, touch_frame=False) & apart).sum() / keep.sum()
+        if tall and loose_skin > 0.01:
+            worn = 2 * WORN_DELTA_E
     return {
         "worn": round(worn, 1),
         "ragged": round(_perimeter(keep) / max(_perimeter(hull), 1), 3),
@@ -460,6 +472,7 @@ def _worn_score(keep: np.ndarray, rgb: np.ndarray) -> float:
 
 
 WORN_DELTA_E = 18.0
+SHOES_TALL = 1.1
 QUALITY_LIMITS = {"worn": WORN_DELTA_E, "ragged": 1.85, "skin": 0.02, "holes": 0.08, "cropped": 0.5}
 QUALITY_MIN_AREA = 0.04
 
@@ -597,7 +610,7 @@ def get_cutout(
         if cut.width * cut.height < 0.04 * original.width * original.height:
             raise ValueError("mask kept too little of the photo")
     except Exception as exc:
-        print(f"[cutout] removal failed {url}: {type(exc).__name__}: {exc}")
+        print(f"[cutout] removal failed {url}: {type(exc).__name__}: {exc}", flush=True)
         return original.convert("RGBA"), False
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
