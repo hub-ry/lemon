@@ -90,5 +90,16 @@ class KindTest(unittest.TestCase):
         self.assertNotIn("jumper?q", listing_slug(item))
         self.assertEqual(garment_kind({"title": "Merino turtleneck jumper"}), "knit")
 
+
+    def test_jordan_puffer_jacket_is_a_top(self):
+        item = {
+            "title": "Jordan men's red and black jacket",
+            "url": "https://www.depop.com/products/merrinsok-jordan-blackred-puffer-jacket-with-ef2e/",
+        }
+        self.assertEqual(classify_slot(item), "top")
+        self.assertNotEqual(garment_kind(item), "sneaker")
+        self.assertNotEqual(classify_slot({"title": "Air Jordan 1 mid sneakers"}), "top")
+        self.assertEqual(classify_slot({"title": "Nike Blazer Low sneakers"}), "shoes")
+
 if __name__ == "__main__":
     unittest.main()

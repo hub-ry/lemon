@@ -107,5 +107,12 @@ class PairingTest(unittest.TestCase):
         self.assertIn("u/Red flannel shirt", used)
 
 
+
+    def test_titled_tee_is_not_a_vest(self):
+        tee = {"title": "Hanes men's white t-shirt", "image_url": "", "_look": {"sleeveless": 1.0}}
+        shirt = {"title": "Nordstrom men's white shirt", "image_url": "", "_look": {"sleeveless": 1.0}}
+        self.assertFalse(is_vest(tee))
+        self.assertFalse(is_vest(shirt))
+
 if __name__ == "__main__":
     unittest.main()

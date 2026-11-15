@@ -94,7 +94,19 @@ def classify_slot(item: dict | str) -> str | None:
     if not text.strip():
         return None
     shoe_hit = _SHOE_RE.search(text) or _SNEAKER_MODEL_RE.search(text)
-    if shoe_hit and not (
+    # "Jordan puffer jacket" is a jacket, even though Jordan is also a
+    # sneaker model. "Nike Blazer Low" stays a shoe via _SNEAKER_MODEL_RE
+    # when there is no outerwear word (or only the blazer-model phrase).
+    outer_not_sneaker = re.search(
+        r"puffer|parka|hoodie|fleece|cardigan|sweater|jumper|"
+        r"coat|overshirt|t-shirt|\btees?\b",
+        text,
+        re.I,
+    ) or (
+        re.search(r"\bjackets?\b", text, re.I)
+        and not re.search(r"blazer\s*(low|mid|high)|nike\s+blazer", text, re.I)
+    )
+    if shoe_hit and not outer_not_sneaker and not (
         _OXFORD_SHIRT_RE.search(text)
         and not re.search(r"\boxfords\b|loafer|sneaker|trainer|boot|heel", text, re.I)
     ):

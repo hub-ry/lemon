@@ -84,6 +84,11 @@ def is_vest(item: dict) -> bool:
         return True
     if garment_kind(item) == "vest":
         return True
+    # A titled t-shirt or button-up is not a vest just because the
+    # cutout shows short sleeves or a cropped armhole. Cutout
+    # sleeveless is for ambiguous titles like "jumper".
+    if garment_kind(item) in {"tee", "dress_shirt", "polo", "henley"}:
+        return False
     try:
         from cutout import item_cutout_look
         look = item_cutout_look(item, "top") or item_cutout_look(item, "layer")

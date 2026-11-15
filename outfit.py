@@ -289,13 +289,10 @@ def _combo_hash(pieces: dict) -> tuple[str, ...]:
 def _iter_formula_combos(formula: dict, lists: dict[str, list[dict]]):
     """Yield unique piece dicts for one formula. Required slots first."""
     slots_spec = formula.get("slots") or {}
-    required = [slot for slot in ("top", "bottom", "shoes") if slot in slots_spec]
+    required = [slot for slot in ("layer", "top", "bottom", "shoes") if slot in slots_spec]
     if any(not lists.get(slot) for slot in required):
         return
-    keys = required + [
-        slot for slot in slots_spec
-        if slot not in required and lists.get(slot)
-    ]
+    keys = required
     for combo in itertools.product(*(lists[key] for key in keys)):
         pieces = dict(zip(keys, combo))
         urls = [item["url"] for item in pieces.values()]

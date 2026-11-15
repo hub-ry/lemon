@@ -695,7 +695,10 @@ def sleeveless_score(keep: np.ndarray) -> float:
     if left.size == 0 or right.size == 0:
         return 0.0
     left_m, right_m, mid_m = float(left.mean()), float(right.mean()), float(mid.mean())
-    if mid_m >= 0.08:
+    # True vests have an almost solid torso (mid ~ 0). A V-neck
+    # jumper can show a moderate center gap in this band and is
+    # not sleeveless.
+    if mid_m >= 0.045:
         return 0.0
     both = (left_m * right_m) ** 0.5
     if left_m < 0.035 or right_m < 0.035:
