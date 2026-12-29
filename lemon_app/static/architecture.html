@@ -3,79 +3,96 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lemon - System Architecture</title>
+<title>Lemon / Architecture</title>
+<meta name="color-scheme" content="light">
 <style>
   :root {
-    --bg: #0e0e10;
-    --panel: #131316;
-    --panel-border: #25252b;
-    --built-bg: #322a21;
-    --built-border: #524536;
-    --built-text: #ebe3d6;
-    --todo-bg: #17202e;
-    --todo-border: #3d6399;
-    --todo-text: #c9defa;
-    --pill-bg: #161820;
-    --pill-border: #39558a;
-    --pill-text: #b7ccf2;
-    --ink: #f0eee9;
-    --muted: #8a8890;
-    --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    --ground: #ebe9e4;
+    --paper: #f3ede4;
+    --card: #fbf9f4;
+    --ink: #1c1917;
+    --muted: #575049;
+    --rule: #cfc7ba;
+    --link: #0000ee;
+    --visited: #191970;
+    --next-bg: #eef2f9;
+    --next-stroke: #2c4c96;
+    --next-ink: #1b3266;
+    --serif: "Times New Roman", Times, Georgia, serif;
     --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
   html, body {
     height: 100%;
     margin: 0;
-    background: var(--bg);
+    background: var(--ground);
     color: var(--ink);
-    font: 13.5px/1.4 var(--sans);
-    -webkit-font-smoothing: antialiased;
+    font: 16px/1.45 var(--serif);
     overflow: hidden;
   }
+  a[href] { color: var(--link); text-decoration: underline; text-underline-offset: 1px; }
+  a[href]:visited { color: var(--visited); }
+
   .page {
     height: 100dvh;
-    max-width: 1520px;
+    width: min(1440px, calc(100% - 24px));
     margin: 0 auto;
-    padding: 12px 20px 12px;
+    padding: 14px 22px 12px;
+    background: var(--paper);
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
+
   .head {
     flex-shrink: 0;
     display: flex;
     justify-content: space-between;
-    align-items: center;
-    gap: 12px;
+    align-items: flex-end;
+    gap: 16px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--rule);
   }
-  h1 {
+  .head-left h1 {
     margin: 0;
-    font: 700 22px/1.15 var(--sans);
-    letter-spacing: -0.02em;
+    font: bold 30px/1.1 var(--serif);
+    letter-spacing: -0.01em;
   }
+  .head-left h1 a[href] { color: inherit; text-decoration: none; }
+  .nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-top: 4px;
+    font: 15px/1.3 var(--serif);
+    color: var(--muted);
+  }
+  .nav a[aria-current="page"] { font-weight: bold; }
+
   .legend {
     display: flex;
     align-items: center;
-    gap: 14px;
-    font: 12px var(--mono);
+    gap: 16px;
+    font: 14px/1.2 var(--serif);
     color: var(--muted);
   }
   .leg-item { display: inline-flex; align-items: center; gap: 6px; }
-  .swatch-built { width: 14px; height: 11px; border-radius: 3px; background: var(--built-bg); border: 1.5px solid var(--built-border); }
-  .swatch-todo { width: 14px; height: 11px; border-radius: 3px; background: var(--todo-bg); border: 1.5px dashed var(--todo-border); }
-  .back-link {
-    color: #c9defa; text-decoration: none; font: 600 12.5px var(--sans);
-    padding: 5px 11px; border: 1px solid #2b2d35; border-radius: 999px;
+  .swatch-built {
+    width: 15px; height: 11px;
+    background: var(--card);
+    border: 1.25px solid var(--ink);
   }
-  .back-link:hover { border-color: #6b88b8; }
+  .swatch-todo {
+    width: 15px; height: 11px;
+    background: var(--next-bg);
+    border: 1.25px dashed var(--next-stroke);
+  }
 
   .canvas-wrap {
     flex: 1;
     min-height: 0;
-    border: 1px solid #1e1e24;
-    border-radius: 10px;
-    background: #0b0b0d;
+    border: 1px solid var(--rule);
+    background: #fcfaf6;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -90,22 +107,23 @@
     display: block;
   }
 
-  .group-box { fill: #121215; stroke: #24242a; stroke-width: 1; rx: 6; }
-  .group-label-bg { fill: #121215; }
-  .group-title { fill: #8c8a94; font: 500 12px var(--sans); text-anchor: middle; }
-  .wire { fill: none; stroke: #5f5f6a; stroke-width: 1.25; stroke-linejoin: round; }
-  .wire-dashed { fill: none; stroke: #3f5880; stroke-width: 1.25; stroke-dasharray: 4 4; stroke-linejoin: round; }
+  .group-box { fill: #f6f2ea; stroke: #cfc7ba; stroke-width: 1; rx: 2; }
+  .group-label-bg { fill: #f6f2ea; }
+  .group-title { fill: #575049; font: italic 13px var(--serif); text-anchor: middle; }
+  .wire { fill: none; stroke: #4b453e; stroke-width: 1.15; stroke-linejoin: round; }
+  .wire-dashed { fill: none; stroke: #2c4c96; stroke-width: 1.15; stroke-dasharray: 4 3; stroke-linejoin: round; }
 
-  .node { cursor: pointer; transition: filter 0.12s; }
-  .node:hover { filter: brightness(1.18); }
-  .node.built rect { fill: var(--built-bg); stroke: var(--built-border); stroke-width: 1.2; rx: 9; }
-  .node.built text { fill: var(--built-text); font: 500 12px var(--sans); text-anchor: middle; }
-  .node.todo rect { fill: var(--todo-bg); stroke: var(--todo-border); stroke-width: 1.3; stroke-dasharray: 5 3; rx: 9; }
-  .node.todo text { fill: var(--todo-text); font: 500 12px var(--sans); text-anchor: middle; }
-  .node.active rect { stroke: #efe84b; stroke-width: 2; }
+  .node { cursor: pointer; }
+  .node.built rect { fill: #fffdf9; stroke: #1c1917; stroke-width: 1.15; rx: 2; }
+  .node.built text { fill: #1c1917; font: 13px var(--serif); text-anchor: middle; }
+  .node.built:hover rect { fill: #f3ede4; }
+  .node.todo rect { fill: var(--next-bg); stroke: var(--next-stroke); stroke-width: 1.2; stroke-dasharray: 5 3; rx: 2; }
+  .node.todo text { fill: var(--next-ink); font: 13px var(--serif); text-anchor: middle; }
+  .node.todo:hover rect { fill: #e2eaf7; }
+  .node.active rect { stroke: #0000ee; stroke-width: 2; }
 
-  .edge-pill rect { fill: var(--pill-bg); stroke: var(--pill-border); stroke-width: 1; rx: 10; }
-  .edge-pill text { fill: var(--pill-text); font: 500 11px var(--sans); text-anchor: middle; }
+  .edge-pill rect { fill: #fffdf9; stroke: #8c8376; stroke-width: 1; rx: 2; }
+  .edge-pill text { fill: #3f3932; font: italic 11.5px var(--serif); text-anchor: middle; }
 
   .bottom-bar {
     flex-shrink: 0;
@@ -113,29 +131,28 @@
     justify-content: space-between;
     align-items: center;
     gap: 16px;
-    background: #131317;
-    border: 1px solid #25252d;
-    border-radius: 9px;
-    padding: 9px 14px;
+    border-top: 1px solid var(--rule);
+    padding-top: 9px;
   }
   .insp-left { min-width: 0; flex: 1; }
-  .insp-title { font: 700 13.5px var(--sans); display: flex; align-items: center; gap: 8px; }
-  .insp-desc { color: #b7b5be; margin-top: 2px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .insp-path { flex-shrink: 0; font: 11.5px var(--mono); color: #8b9bb4; background: #1a1c24; padding: 4px 9px; border-radius: 6px; }
-  .status-tag { font: 700 10px var(--mono); padding: 2px 7px; border-radius: 999px; text-transform: uppercase; }
-  .status-tag.built { background: #263b2d; color: #7ae39c; }
-  .status-tag.todo { background: #1c2c45; color: #8ab8ff; }
+  .insp-title { font: bold 15px/1.3 var(--serif); display: flex; align-items: center; gap: 8px; }
+  .insp-desc { color: var(--muted); margin-top: 2px; font: 14px/1.35 var(--serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .insp-path { flex-shrink: 0; font: 12px var(--mono); color: var(--muted); background: #ebe5da; border: 1px solid var(--rule); padding: 3px 8px; }
+  .status-tag { font: 11px var(--mono); padding: 1px 6px; border: 1px solid; text-transform: uppercase; }
+  .status-tag.built { background: #fffdf9; color: #1c1917; border-color: #1c1917; }
+  .status-tag.todo { background: var(--next-bg); color: var(--next-ink); border-color: var(--next-stroke); }
 
   .footnote {
     flex-shrink: 0;
     margin: 0;
-    font: 400 13px/1.3 var(--sans);
-    color: #9e9ca4;
+    font: italic 13.5px/1.3 var(--serif);
+    color: var(--muted);
   }
 
   @media (max-width: 900px) {
     html, body { overflow: auto; }
-    .page { height: auto; }
+    .page { height: auto; width: 100%; padding: 14px; }
+    .head { flex-direction: column; align-items: flex-start; }
     .insp-desc { white-space: normal; }
   }
 </style>
@@ -143,11 +160,18 @@
 <body>
 <div class="page">
   <div class="head">
-    <h1>Lemon system architecture</h1>
+    <div class="head-left">
+      <h1><a href="/">Lemon</a></h1>
+      <nav class="nav" aria-label="Lemon">
+        <a href="/">Explore</a> <span aria-hidden="true">/</span>
+        <a href="/architecture" aria-current="page">Architecture</a> <span aria-hidden="true">/</span>
+        <a href="https://lemon.ryhub.dev/">Write-up</a> <span aria-hidden="true">/</span>
+        <a href="https://github.com/hub-ry/lemon" target="_blank" rel="noopener noreferrer">Code</a>
+      </nav>
+    </div>
     <div class="legend">
       <span class="leg-item"><span class="swatch-built"></span> Built (16)</span>
       <span class="leg-item"><span class="swatch-todo"></span> Next (4)</span>
-      <a class="back-link" href="/">← Back to Lemon Explore</a>
     </div>
   </div>
 
@@ -155,10 +179,10 @@
     <svg viewBox="0 0 1380 770" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Lemon system architecture">
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M 1 2 L 8 5 L 1 8" fill="none" stroke="#6d6d78" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M 1 2 L 8 5 L 1 8" fill="none" stroke="#4b453e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
         </marker>
         <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M 1 2 L 8 5 L 1 8" fill="none" stroke="#4a74b0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M 1 2 L 8 5 L 1 8" fill="none" stroke="#2c4c96" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
         </marker>
       </defs>
 
@@ -177,54 +201,39 @@
       <!-- GROUP 5: Data & local compute (bottom-right) -->
       <rect class="group-box" x="920" y="555" width="390" height="190"/>
 
-      <!-- ===== ORTHOGONAL WIRES (clean channels, zero text/box collisions) ===== -->
-      <!-- Persistent knowledge -> Gateway -->
+      <!-- ===== ORTHOGONAL WIRES ===== -->
       <path class="wire" d="M 126 108 L 126 232 L 420 232 L 420 330" marker-end="url(#arrow)"/>
       <path class="wire" d="M 298 108 L 298 212 L 548 212 L 548 450 L 538 450" marker-end="url(#arrow)"/>
       <path class="wire" d="M 470 108 L 470 330" marker-end="url(#arrow)"/>
       <path class="wire" d="M 642 108 L 642 192 L 560 192 L 560 462 L 538 462" marker-end="url(#arrow)"/>
 
-      <!-- Persistent knowledge -> Ranking/Try-on core (top highway) -->
       <path class="wire" d="M 298 64 L 298 12 L 990 12 L 990 138" marker-end="url(#arrow)"/>
       <path class="wire" d="M 642 64 L 642 20 L 1220 20 L 1220 138" marker-end="url(#arrow)"/>
 
-      <!-- Gateway internal: Stage-0 -> AI Flagger -> Session preface -->
       <path class="wire" d="M 442 374 L 442 392" marker-end="url(#arrow)"/>
       <path class="wire" d="M 442 430 L 442 448" marker-end="url(#arrow)"/>
-
-      <!-- AI Flagger -> Flagged audit tab -->
       <path class="wire" d="M 347 411 L 200 411 L 200 462" marker-end="url(#arrow)"/>
 
-      <!-- Context assembly -> Ranking core (middle lane x=788) -->
       <path class="wire" d="M 442 488 L 442 508 L 788 508 L 788 162 L 882 162" marker-end="url(#arrow)"/>
 
-      <!-- Inside Ranking & Try-on core -->
       <path class="wire" d="M 920 186 L 920 220 L 822 220 L 822 446 L 718 446" marker-end="url(#arrow)"/>
       <path class="wire" d="M 1030 186 L 1030 232 L 1170 232 L 1170 264" marker-end="url(#arrow)"/>
       <path class="wire" d="M 1170 306 L 1170 350" marker-end="url(#arrow)"/>
       <path class="wire-dashed" d="M 1052 376 L 1072 376" marker-end="url(#arrow-blue)"/>
 
-      <!-- Mannequin/Critic -> UI delivery -->
       <path class="wire" d="M 1170 400 L 1170 466 L 718 466" marker-end="url(#arrow)"/>
 
-      <!-- UI delivery -> Pinterest Browser UI -->
       <path class="wire" d="M 652 478 L 652 608" marker-end="url(#arrow)"/>
-      <!-- User interaction back into Gateway -->
       <path class="wire" d="M 567 632 L 542 632 L 542 488" marker-end="url(#arrow)"/>
 
-      <!-- User Prospect / Vote -> Background updates -->
       <path class="wire" d="M 567 648 L 468 648 L 468 632 L 402 632" marker-end="url(#arrow)"/>
-      <!-- Updates -> Fresh cohort eval -->
       <path class="wire-dashed" d="M 285 654 L 285 674" marker-end="url(#arrow-blue)"/>
-      <!-- Writes back to Persistent Knowledge -->
       <path class="wire" d="M 170 694 L 18 694 L 18 86 L 58 86" marker-end="url(#arrow)"/>
 
-      <!-- eBay API -> Stage-0 (clean left channel x=316, clear of group label) -->
       <path class="wire-dashed" d="M 995 600 L 995 538 L 316 538 L 316 352 L 347 352" marker-end="url(#arrow-blue)"/>
-      <!-- Gemini/MPS -> Ranking & Try-on core -->
       <path class="wire" d="M 1288 698 L 1358 698 L 1358 376 L 1268 376" marker-end="url(#arrow)"/>
 
-      <!-- GROUP TITLES (opaque backdrop so wires never cross text) -->
+      <!-- GROUP TITLES -->
       <rect class="group-label-bg" x="315" y="34" width="144" height="18"/>
       <text class="group-title" x="387" y="47">Persistent knowledge</text>
 
@@ -254,7 +263,7 @@
         <text x="48" y="15">Fake / stock</text>
       </g>
 
-      <!-- ===== NODES: Persistent knowledge ===== -->
+      <!-- ===== NODES ===== -->
       <g class="node built" data-id="prospects" transform="translate(58, 64)">
         <rect width="136" height="44"/>
         <text x="68" y="20">Prospects &amp;</text>
@@ -276,7 +285,6 @@
         <text x="68" y="35">Inspo (52) SSD</text>
       </g>
 
-      <!-- ===== NODES: Filtering & session gateway ===== -->
       <g class="node built" data-id="stage0" transform="translate(347, 330)">
         <rect width="190" height="44"/>
         <text x="95" y="20">Stage-0 deterministic filter</text>
@@ -296,11 +304,10 @@
       </g>
       <g class="node built" data-id="delivery" transform="translate(586, 432)">
         <rect width="132" height="46"/>
-        <text x="66" y="21">Pinterest UI</text>
+        <text x="66" y="21">Explore UI</text>
         <text x="66" y="36">API delivery</text>
       </g>
 
-      <!-- ===== NODES: Ranking, critic & try-on ===== -->
       <g class="node built" data-id="recall" transform="translate(882, 138)">
         <rect width="208" height="48"/>
         <text x="104" y="21">Personality threads &amp; recall</text>
@@ -326,14 +333,12 @@
         <text x="85" y="38">(FLUX.2 / FASHN VTON)</text>
       </g>
 
-      <!-- ===== NODE: User Surface ===== -->
       <g class="node built" data-id="ui" transform="translate(567, 608)">
         <rect width="170" height="50"/>
-        <text x="85" y="22">Lemon Pinterest UI</text>
+        <text x="85" y="22">Lemon Explore UI</text>
         <text x="85" y="38">(Explore / Prospect / Closet)</text>
       </g>
 
-      <!-- ===== NODES: Background updates & evaluation ===== -->
       <g class="node built" data-id="updater" transform="translate(170, 612)">
         <rect width="232" height="42"/>
         <text x="116" y="25">Running taste &amp; prospect updater</text>
@@ -344,7 +349,6 @@
         <text x="116" y="35">A-vs-B preference refit</text>
       </g>
 
-      <!-- ===== NODES: Data & local compute ===== -->
       <g class="node todo" data-id="ebay" transform="translate(942, 600)">
         <rect width="346" height="46"/>
         <text x="173" y="21">eBay Browse API (pending key approval)</text>
@@ -366,13 +370,13 @@
   <div class="bottom-bar" id="inspector">
     <div class="insp-left">
       <div class="insp-title">Click any box to inspect its files and status</div>
-      <div class="insp-desc">Warm taupe boxes run locally today (16). Dashed blue boxes are the next 4 upgrades - RL/DPO intentionally excluded at single-user label scale.</div>
+      <div class="insp-desc">Solid boxes run locally today (16). Dashed boxes are the next 4 pieces - RL/DPO intentionally excluded at single-user label scale.</div>
     </div>
-    <div class="insp-path">~/github/depop-finder</div>
+    <div class="insp-path">github.com/hub-ry/lemon</div>
   </div>
 
   <p class="footnote">
-    These boxes are not microservices or an agent swarm - everything built runs in one readable local Python app, SQLite, and local image storage.
+    These boxes are not microservices or an agent swarm - everything built runs in one local Python app, SQLite, and local image storage.
   </p>
 </div>
 
@@ -386,13 +390,13 @@ const INFO = {
   auth: { name: 'AI-photo & dropship flagger', status: 'built', path: 'lemon_app/audit_authenticity.py', desc: 'Classifies active listing photos into REAL_SECONDHAND, AI_GENERATED, or STOCK_DROPSHIP and hides flagged items from Explore (3 caught of 80 scanned).' },
   dropped: { name: 'Flagged audit tab', status: 'built', path: 'lemon_app/static/index.html', desc: 'Inspectable quarantine tab for flagged AI-generated and dropship photos so false positives are easy to spot.' },
   context: { name: 'Session preface assembly', status: 'built', path: 'lemon_app/server.py', desc: 'Combines explicit session preface filters (category, keywords, max price) with the active Personality Thread and live Prospects.' },
-  delivery: { name: 'Pinterest UI API delivery', status: 'built', path: 'lemon_app/server.py', desc: 'Serves the masonry grid, visual-similar pivots, Prospect writes, critic snapshots, and disk-cached mannequin renders.' },
+  delivery: { name: 'Explore UI API delivery', status: 'built', path: 'lemon_app/server.py', desc: 'Serves the masonry grid, visual-similar pivots, Prospect writes, critic snapshots, and disk-cached mannequin renders.' },
   recall: { name: 'Personality threads & per-thread recall', status: 'built', path: 'lemon_app/server.py + discovery_lab/', desc: 'Switchable threads (All, Ichabod Crane, Dark Gorp, Indie Film, Quiet Craft, custom), each keeping its own visual centroid over SigLIP/MODA embeddings.' },
   hunter: { name: 'Gap-driven query templates', status: 'todo', path: 'Next: ebay_hunter.py', desc: 'Deterministic thrift query templates targeting actual wardrobe gaps (34x34 dark pleated non-cotton trousers, sherpa jackets, scarves) once eBay approves the key.' },
   joonah: { name: '4-pillar VLM critic', status: 'built', path: 'discovery_lab/expert.py', desc: 'Structured Gemini 2.5 Flash critic scoring brand tier, price comps, 6\'3" fit/fabric, and archetype with anti-hallucination rules (4/5 BUY/MAYBE precision on 37 evaluated Dec 23 items).' },
   mannequin: { name: '6\'3" AI mannequin outfit visualizer', status: 'built', path: 'lemon_app/server.py (gemini-2.5-flash-image)', desc: 'Renders full-body studio looks pairing a clicked listing with photographed closet pieces on a 6\'3" slender mannequin (cached on disk).' },
   loop360: { name: 'Fast 2x2 try-on (FLUX.2 / FASHN VTON)', status: 'todo', path: 'Next: swap render backend', desc: 'Move from Gemini ($0.039, ~8s) to FLUX.2 [klein] 9B ($0.015 single / $0.016 2MP 2x2 sheet, ~0.5-2s) or self-hosted FASHN VTON v1.5 over pre-baked closet mannequins.' },
-  ui: { name: 'Lemon Pinterest UI', status: 'built', path: 'lemon_app/static/index.html', desc: 'Local Pinterest-style masonry UI with Personality Threads, session preface bar, Prospect hover pill, visual-similar search, and Closet Outfit Studio.' },
+  ui: { name: 'Lemon Explore UI', status: 'built', path: 'lemon_app/static/index.html', desc: 'Local Pinterest-style masonry UI with Personality Threads, session preface bar, Prospect hover pill, visual-similar search, and Closet Outfit Studio.' },
   updater: { name: 'Running taste & prospect updater', status: 'built', path: 'lemon_app/server.py', desc: 'Updates per-thread ranking centroids on Prospect/dismiss clicks and tracks live wardrobe gaps.' },
   eval: { name: 'Fresh cohort eval & A-vs-B refit', status: 'todo', path: 'Next: discovery_lab/evaluate.py', desc: 'Evaluate on a second fresh chronological cohort and fit a simple linear/pairwise preference model on A-vs-B + "both bad" votes. Intentionally skipping RL/DPO at 1-user scale.' },
   ebay: { name: 'eBay Browse API', status: 'todo', path: 'Pending eBay dev key approval', desc: 'Official 5,000 calls/day search + search_by_image for live, currently-for-sale secondhand listings.' },
