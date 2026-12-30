@@ -1,27 +1,30 @@
 # Lemon
 
-Single-user secondhand clothing discovery, visual lens, and studio mannequin workbench.
+Lemon is a secondhand clothing recommender built for one person: me. I wanted to know how good a ranking model can get on a single user's votes, and whether it could act like an older brother I could text a listing to. Would this fit? What would I wear it with? Is the brand worth the price? Sometimes the right answer is to pass.
 
-Live write-up and archive snapshot: **https://lemon.ryhub.dev**
+It ranks Depop, Vinted and Grailed listings with logistic regression on frozen image embeddings (SigLIP, plus MODA, a fashion-tuned SigLIP), trained on about 1,300 of my like/pass votes. The write-up and an archive snapshot are at https://lemon.ryhub.dev.
 
-## Architecture
+## The short version
 
-- `discovery_lab/` - Chronological offline evaluation (`Dec 19` train -> `Dec 23` test), SigLIP vs. CLIP vs. MiniLM vs. MODA-Fashion-Distilled vs. background-stripped (`u2netp`) benchmarks (`benchmark_bg_strip.py`), shared discovery logic (`discovery_ops.py`: category-aware price bands, deal-vs-median scoring, size normalization, conversational nudge parsing, multi-interest Inspo max-pooling, category/brand/Visual MMR diversity, dynamic brand discovery, closet outfit recipes), garment-segmented reverse image search (`lens.py`), Stage-0 deterministic filtering (`expert.py`), and frozen cohort ingestion (`ingest_cohort.py`).
-- `lemon_app/` - Modular local Pinterest-style Explore web app:
-  - `config.py` - paths, env overrides (`LEMON_DB_PATH`, `LEMON_CLOSET_DIR`, `LEMON_INSPO_DIR`), model constants.
-  - `storage.py` - SQLite persistence (`ProspectStore`) for Style Threads, prospects, dismissed items, sessions, and blind cohort votes.
-  - `catalog.py` - `CatalogIndex` for archive + fresh cohorts + Inspo embeddings + self-contained `--demo` synthetic catalog.
-  - `ranking.py` - `FeedEngine` for multi-interest Explore ranking, conversational nudges, Lemon Lens brand discovery, and blind cohort evaluation.
-  - `providers.py` - `VisionProviders` for Gemini 4-pillar critic, BFL FLUX.2, and Gemini mannequin try-on with `shoe_style`-aware caching.
-  - `server.py` - Thin HTTP router and CLI entrypoint.
-  - `static/` - Separated `index.html`, `styles.css`, `app.js`, and `architecture.html`.
-- `tests/` - Unit and HTTP integration tests (`test_lemon_app.py`) plus `discovery_lab/test_*.py` and GitHub Actions CI (`.github/workflows/ci.yml`).
+I froze the models on my December 19-23 votes, scraped 1,929 Grailed listings they had never seen, and rated all 1,894 in-size ones with the scores hidden. I liked 171 of them (9%). The full ranker put 36 of those likes in its top 50. Random order would get about 4.5. ROC-AUC was 0.817.
 
-## Privacy & data boundary
+There are two caveats. First, this is one person rating in one 25-minute session. Second, the rating queue showed top-ranked items first, so the lowest-ranked 28% came in the last five minutes, when I was tired and going faster. I liked 8 of those 539 items, at about 1.7 items a second, against 163 of the first 1,355 at about 1.1 a second. Some of the gap between high- and low-ranked items could be fatigue. The queue now shuffles uniformly and logs each vote's position and time, so the next cohort can check this directly.
 
-Raw SQLite databases (`personal_finder.sqlite`, `sell_tracker.sqlite`, `lemon_prospects.sqlite`), `.env` keys, cached embeddings (`.cache/`), personal style configs (`taste_bible.md`, `personal_style.json`), and personal closet/inspo photos are intentionally kept out of Git.
+## What the app does
 
-## Quick start (zero private data required)
+`lemon_app/` is a local web app: a stdlib Python HTTP server, SQLite and plain JavaScript.
+
+- Explore is a Pinterest-style feed. Each listing's score combines my taste model, similarity to 52 saved inspiration photos, and a deal score against that brand's median price, with weights fit out-of-fold. The feed won't put two items from the same category or brand back to back, and it penalizes outerwear once it passes 24% of the feed, because otherwise it fills up with jackets. Clicks give a short-term boost that decays by 0.78 per click. Saving a piece only boosts items in the same category. Items I already voted on stay out of the live feed, and listings that have sold are hidden.
+- More Like This builds a board of visual neighbors for any listing.
+- Lens takes an uploaded photo, cuts out the garment, searches the catalog by image, and suggests brands I haven't liked yet.
+- The blind queue serves a fresh cohort in random order with scores hidden. That is how the evaluation above was collected.
+- The critic sends Gemini the photo, title, size, price and local brand median and gets back BUY, MAYBE or PASS with notes on brand, price and fit.
+- Peak Outfit Mode takes up to 24 items from the current feed plus my closet and plans up to four full outfits. Gemini proposes the outfits. Code then drops IDs that don't exist, refuses two jackets or two pairs of pants in one look, and adds bottoms when the plan forgets them. The prompt asks for at least one outfit with no closet pieces. Each look is rendered on a studio mannequin. Without an API key, a rule-based planner takes over.
+- Try-on renders one listing with closet pieces on the mannequin, using FLUX.2 Klein 4B when a BFL key is set and Gemini otherwise.
+
+## Run it
+
+The demo uses a small synthetic catalog and needs no private data or API keys:
 
 ```bash
 python3 -m pip install -e ".[dev]"
@@ -29,7 +32,7 @@ python3 -m pytest -q tests/
 python3 lemon_app/server.py --demo --port 8767
 ```
 
-For full local ML encoders, garment segmentation, and background-stripped embeddings:
+The offline experiments need the ML extras, my vote database and the cached photos, so they only run on my machine:
 
 ```bash
 python3 -m pip install -e ".[ml,dev]"
@@ -41,51 +44,85 @@ python3 benchmark_moda.py
 python3 benchmark_bg_strip.py
 ```
 
-## Summary of current offline evidence (single-user, one held-out day)
+## Results
 
-- **Split:** 765 votes from Dec 19 (228 likes, 29.8% base rate) -> 527 votes from Dec 23 (134 likes, 25.4% base rate).
-- **SigLIP B/16 logistic regression (raw):** ROC-AUC `0.728`, `31/50` likes in top 50 (`62.0%` precision, ~2.4x base rate) vs. `23/50` for 10-nearest-neighbor.
-- **Background-stripped embeddings (`u2netp` in memory, original seller photos kept for display):**
-  - `SigLIP (nobg)`: ROC-AUC `0.728 -> 0.751` (`+0.023`, 95% CI `[-0.005, +0.051]`), AP `0.461 -> 0.493`, `34/50` likes.
-  - `MODA (nobg)`: ROC-AUC `0.717 -> 0.741` (`+0.023`, 95% CI `[+0.003, +0.045]`), AP `0.485 -> 0.504`, `34/50` likes.
-  - `SigLIP+MODA combo (nobg)`: ROC-AUC `0.718 -> 0.747` (`+0.029`, 95% CI `[+0.004, +0.054]`), `35/50` likes (`70%` precision). Combining raw + nobg reached `36/50` (`72%`). Top-20 NDCG delta stayed within noise (`[-0.192, +0.097]`), and median top-50 asking price rose (`$125 -> $175`) as thrift-floor cues disappeared, motivating category-aware price bands and brand-median deal context.
-- **MODA-Fashion-Distilled (raw):** Top-20 NDCG `0.452 -> 0.645` (95% bootstrap CI `[+0.003, +0.400]`), dropped an `$840` Stone Island pass from `#1 -> #46`, but lost to vanilla SigLIP under a flat `$40` cap (`8/20` vs `10/20`).
-- **Deterministic Stage-0 filter:** Cuts 527 Dec 23 items to 111 valid under-`$40` in-size items (`18/111` likes, `16.2%` base rate) before any vision model runs; now defaults to category-aware price bands (`tops <= $55`, `knits <= $75`, `pants <= $95`, `outerwear <= $180`).
-- **4-pillar critic (`discovery_lab/expert.py`):** On the top 37 ranked items from that 111-item pool (`10/37` liked, `27.0%` subset base rate), recommended 5 items (`4 BUY`, `1 MAYBE`) and passed on 32; `4/5` recommendations were real Dec 23 likes (`80%` precision, `4/10` recall; small sample `n = 37`, needs a fresh cohort).
-- **Within noise (inconclusive at n=527):** Online order replay (`0.728 -> 0.737`), last-40 weighting (`0.725`), and offline bandit replay (`47` vs `51` likes of `105`).
+### December 29 Grailed cohort
 
-## Fresh unseen cross-marketplace blind evaluation (`dec29`, `n = 1,894`, complete)
+Trained only on December 19-23 Depop and Vinted votes (1,292), frozen before scraping, no retraining. 1,894 in-size listings, 171 likes.
 
-All models below were trained **only** on Dec 19-23 Depop/Vinted votes (`n = 1,292`) and frozen before scraping **1,929 unseen Grailed listings** (`dec29`). Every in-size item (**`n = 1,894`**) was blindly rated (`171` likes, **`9.03%`** strict "standout piece" base rate) with scores hidden:
-
-| Ranker on untouched `dec29` (`n = 1,894`, zero retraining) | ROC-AUC | Avg Precision | NDCG@20 | Likes@20 | Likes@50 | Top-30 Outerwear |
+| Ranker | ROC-AUC | Avg precision | NDCG@20 | Likes@20 | Likes@50 | Outerwear in top 30 |
 |---|---:|---:|---:|---:|---:|---:|
-| **Full production (OOF weights: combo + inspo + deal)** | `0.8173` | **`0.4613`** | `0.8777` | **`17/20` (85%)** | **`36/50` (72%)** | `25/30` |
-| **Full production + `diversify_feed` (Explore live feed)** | - | - | - | `16/20` (80%) | `27/50` (54%) | **`8/30` (5 cats)** |
-| **MODA (fashion-tuned SigLIP)** | **`0.8180`** | `0.4430` | **`0.8787`** | **`17/20` (85%)** | `33/50` (66%) | `25/30` |
-| **SigLIP + MODA combo (`taste_score`)** | `0.8121` | `0.4394` | `0.8257` | `16/20` (80%) | `33/50` (66%) | `27/30` |
-| **Vanilla SigLIP** | `0.8037` | `0.4154` | `0.7918` | `15/20` (75%) | `30/50` (60%) | `25/30` |
-| **Inspo top-3 maxpool only (52 photos, 0 votes)** | `0.6887` | `0.2409` | `0.4859` | `10/20` (50%) | `23/50` (46%) | `29/30` |
-| *Random baseline (`9.03%`)* | *`0.5000`* | *`0.0903`* | - | *`1.8/20`* | *`4.5/50`* | - |
+| Full ranker (taste + inspo + deal, OOF weights) | 0.8173 | **0.4613** | 0.8777 | **17/20** | **36/50** | 25/30 |
+| Full ranker + `diversify_feed` (live Explore) | - | - | - | 16/20 | 27/50 | **8/30** |
+| MODA | **0.8180** | 0.4430 | **0.8787** | **17/20** | 33/50 | 25/30 |
+| SigLIP + MODA combo | 0.8121 | 0.4394 | 0.8257 | 16/20 | 33/50 | 27/30 |
+| SigLIP | 0.8037 | 0.4154 | 0.7918 | 15/20 | 30/50 | 25/30 |
+| Inspo photos only (52 photos, no votes) | 0.6887 | 0.2409 | 0.4859 | 10/20 | 23/50 | 29/30 |
+| Random | 0.5000 | 0.0903 | - | 1.8/20 | 4.5/50 | - |
 
-- **Full production stack vs. single classifiers:** Combining frozen embeddings, 52 saved inspo photos, and deal ratio via unclipped OOF weights lifted AP (`0.4430 -> 0.4613`) and Likes@50 (`33/50 -> 36/50`, 8.0x lift). Adding `diversify_feed` explicitly trades top-of-feed precision (`24/30 -> 19/30`, still 7.0x lift) to cut outerwear concentration from `25/30` down to `8/30` across all 5 categories.
-- **MODA vs. SigLIP bootstrap interval (`n = 1,894`):** Paired bootstrap 95% CI on ROC-AUC is `+0.0144 [+0.0006, +0.0274]` (narrowly above zero on one user's single session, and subject to the top-first presentation order noted below); NDCG@20 delta is `+0.0869 [-0.0665, +0.2552]`.
-- **Queue randomization & timing audit:** During `dec29` labeling (`04:44 -> 05:09 UTC`), the 4-arm interleaved queue presented top-ranked items first in a fixed draft order (`siglip`, `moda`, `combo`, `random`). That left the lowest-ranked 28% tail for the final 5 minutes (`8/539` likes at ~1.7 items/s vs. `163/1,355` at ~1.1 items/s), which can couple model rank with user fatigue. `lemon_app/ranking.py` now defaults to **uniform-random presentation order** (with seeded Team Draft Interleaving as an explicit option) and `cohort_votes` records `presented_idx` and `elapsed_ms` per vote so future cohorts are self-auditing.
-- **Per-category blind like rates (`dec29`):** Outerwear **`20.1%`** (`90/448`), Accessories **`9.7%`** (`14/144`), Knits **`8.5%`** (`36/423`), Pants **`3.6%`** (`19/532`), Tops **`3.5%`** (`12/347`). Secondhand pants stay opt-in via the `Pants` filter pill, while Explore applies a **soft outerwear penalty** (`8.0 * (share - 0.24)`) once outerwear share exceeds `24%` so knits, tops, and accessories stay represented.
+Adding the inspo and deal signals to MODA raised average precision from 0.4430 to 0.4613 and Likes@50 from 33 to 36. The live feed gives some of that back on purpose: diversification drops the top 30 from 24 likes to 19 but cuts outerwear from 25 of 30 to 8, across all five categories.
 
-## Offline pipeline ablation, scaling & HTTP latency (`discovery_lab/benchmark_pipeline.py`)
+MODA beat SigLIP on ROC-AUC by +0.0144, with a paired bootstrap 95% CI of [+0.0006, +0.0274]. That is barely above zero, from one session, and the presentation-order problem above applies to it too. The NDCG@20 difference (+0.0869, CI [-0.0665, +0.2552]) is noise.
 
-Evaluating the shared static ranking stack (`Dec 19` train -> `Dec 23` test; brand medians computed strictly on `Dec 19` to prevent leakage; live click-session decay from `POST /api/click` is excluded from static offline evaluation):
+During labeling, the queue interleaved four arms (SigLIP, MODA, combo, random) in a fixed draft order, top-ranked first. That is the fatigue problem described above. `get_blind_queue` in `lemon_app/ranking.py` now defaults to uniform random order, with seeded Team Draft Interleaving as an option, and `cohort_votes` stores `presented_idx` and `elapsed_ms` for every vote.
 
-- **Shared unclipped 5-fold OOF meta-ranker (`discovery_ops.fit_meta_ranker` / `combine_rank_score`, used identically in `lemon_app` and benchmarks):**
-  - Standardized coefficients on `Dec 19`: `taste_nobg = +1.041`, `inspo_maxpool = +0.182`, `deal_boost = -0.013` (raw unclipped: `w_taste = +1.0726`, `w_inspo = +2.7219`, `w_deal = -0.0720`).
-  - Replacing earlier hand-tuned weights (`0.65 * taste + 3.2 * inspo + deal`, which hurt full-test AUC `0.747 -> 0.736`) with shared OOF weights held diversified `L@30` at **`18/30` (`60.0%`)** while cutting outerwear concentration from **`23/30` -> `9/30` across 5 categories**.
-  - On the **Stage-0 in-size + Smart-bands pool** (`n = 198`, `44` likes, `22.2%` base rate): `combo_raw` got `0.737` AUC (`14/30` likes, `24/30` jackets); `combo_nobg` reached `0.770` AUC (`18/30`); `nobg + deal_boost` reached `0.782` AUC; `learned_prod + diversify` held `14/30` likes (`46.7%`) while cutting outerwear from `24/30 -> 11/30`.
-- **Realistic-distribution scaling (5 warm-ups, 100 timed runs at `N <= 10K` / 15 at `100K`, bootstrapped real embeddings, separate `tracemalloc` peak pass):**
-  - `N = 1,000`: `5.9 MB` vectors, `2.5 MB` peak alloc, `multi_interest` `p50=0.6ms / p95=1.0ms`, `diversify_feed(limit=80)` **`p50=10.1ms / p95=11.2ms / p99=15.1ms`**.
-  - `N = 10,000`: `58.6 MB` vectors, `4.6 MB` peak alloc, `multi_interest` `p50=6.9ms / p95=7.3ms`, `diversify_feed(limit=80)` **`p50=16.8ms / p95=34.3ms / p99=42.2ms`**.
-  - `N = 100,000`: `585.9 MB` vectors, `44.8 MB` peak alloc, `multi_interest` `p50=70.2ms / p95=77.9ms`, `diversify_feed(limit=80)` **`p50=147.1ms / p95=175.0ms / p99=198.1ms`** (beyond ~100K items, move candidate generation to an ANN index like `faiss`/`pgvector` and keep `diversify_feed` on the top-K shortlist).
-- **End-to-end live HTTP `GET /api/feed?max_price=bands` (3,221 real items, WAL + explicit SQLite close + `request_queue_size=128`):**
-  - Sequential (**1,000 reqs**): **`p50=20.1ms / p95=26.5ms / p99=43.9ms`**.
-  - 8 concurrent workers (**1,000 reqs**): **`p50=143.1ms / p95=186.2ms / p99=213.4ms`**, **`54.5 req/s`** (0 errors/timeouts).
-- **Remaining gap:** Multi-user generalization (beyond a single user) and longitudinal post-purchase wear outcomes remain future work.
+Like rates by category were very uneven: outerwear 20.1% (90/448), accessories 9.7% (14/144), knits 8.5% (36/423), pants 3.6% (19/532), tops 3.5% (12/347). Secondhand pants are opt-in behind a filter, and Explore subtracts `8.0 * (share - 0.24)` once outerwear passes 24% of the feed.
+
+### December 19 to December 23 split
+
+765 training votes from December 19 (228 likes, 29.8%) and 527 test votes from December 23 (134 likes, 25.4%). One held-out day.
+
+| Model | ROC-AUC | Likes in top 50 |
+|---|---:|---:|
+| SigLIP B/16, logistic regression | 0.728 | 31 |
+| CLIP | 0.709 | 28 |
+| Title and brand text (MiniLM) | 0.625 | 18 |
+| SigLIP + text | 0.721 | 31 |
+| 10 nearest SigLIP votes | 0.632 | 23 |
+| SigLIP, background removed | 0.751 | 34 |
+| MODA, background removed | 0.741 | 34 |
+| SigLIP + MODA, background removed | 0.747 | 35 |
+
+Removing backgrounds with `u2netp` (the original photos are still what gets displayed) helped every encoder by about 0.02 to 0.03 AUC. The 95% CIs on that gain were [-0.005, +0.051] for SigLIP, [+0.003, +0.045] for MODA and [+0.004, +0.054] for the combo. Combining raw and background-removed embeddings reached 36 of 50. The catch was price: the median asking price in the top 50 rose from $125 to $175, because cheap-looking thrift photos stopped pulling scores down. That is why the app now has category price bands and brand-median deal scores.
+
+MODA without background removal moved an $840 Stone Island jacket I had passed on from #1 to #46 and raised NDCG@20 from 0.452 to 0.645 (CI [+0.003, +0.400]). Under a flat $40 cap, though, it lost to plain SigLIP, 8 of 20 against 10 of 20.
+
+A deterministic filter cuts the 527 test items to 111 that are in my size and under $40 (18 likes, 16.2%) before any model runs. It now defaults to price bands by category: tops up to $55, knits $75, pants $95, outerwear $180. On the top 37 of those 111 (10 liked), the critic recommended 5 (4 BUY, 1 MAYBE) and passed on 32. Four of the five were real likes. That is 37 items, too few to trust without a fresh cohort.
+
+### Things that didn't help
+
+None of these moved past noise at n = 527: refitting online in vote order (0.728 to 0.737), weighting the last 40 votes (0.725), and a contextual bandit that took an uncertainty pick every fifth selection (47 likes in 105 picks against greedy's 51). Treating 17 Vinted seller groups as a collaborative-filtering proxy still gave 31 of 50.
+
+### Ranking weights
+
+`discovery_ops.fit_meta_ranker` fits the blend weights with 5-fold out-of-fold scores, and the app and the benchmarks use the same function. Standardized coefficients on December 19 were +1.041 for taste (background removed), +0.182 for inspo and -0.013 for deal, so the deal score gets almost no weight. These replaced hand-tuned weights (`0.65 * taste + 3.2 * inspo + deal`) that had dropped test AUC from 0.747 to 0.736. With diversification on, the learned weights kept 18 of the top 30 as likes while cutting outerwear from 23 of 30 to 9 of 30. Brand medians come only from December 19 to avoid leakage, and the click boost is left out of offline evaluation.
+
+On the 198-item pool that passes the size filter and price bands (44 likes, 22.2%), the raw combo got 0.737 AUC (14 of the top 30 liked, 24 of 30 jackets), background removal got 0.770 (18 of 30), and adding the deal score got 0.782. The diversified production ranker kept 14 of 30 likes and cut outerwear from 24 of 30 to 11.
+
+### Speed
+
+From `discovery_lab/benchmark_pipeline.py`, using bootstrapped real embeddings, 5 warm-ups, 100 timed runs (15 at 100K), and a separate `tracemalloc` pass for memory:
+
+| Items | Vectors | Peak alloc | `multi_interest` p50 / p95 | `diversify_feed(limit=80)` p50 / p95 / p99 |
+|---:|---:|---:|---:|---:|
+| 1,000 | 5.9 MB | 2.5 MB | 0.6 / 1.0 ms | 10.1 / 11.2 / 15.1 ms |
+| 10,000 | 58.6 MB | 4.6 MB | 6.9 / 7.3 ms | 16.8 / 34.3 / 42.2 ms |
+| 100,000 | 585.9 MB | 44.8 MB | 70.2 / 77.9 ms | 147.1 / 175.0 / 198.1 ms |
+
+Past about 100K items, candidate generation should move to an ANN index such as `faiss` or `pgvector`, with `diversify_feed` running only on the shortlist.
+
+End to end, `GET /api/feed?max_price=bands` over 3,221 real items took p50 20.1 ms, p95 26.5 ms and p99 43.9 ms across 1,000 sequential requests. With 8 concurrent workers it was p50 143.1 ms, p95 186.2 ms and p99 213.4 ms at 54.5 requests a second, with no errors or timeouts.
+
+## Layout
+
+- `discovery_lab/` holds the offline experiments: the chronological evaluation, encoder and background-removal benchmarks, shared ranking logic in `discovery_ops.py`, garment-segmented image search in `lens.py`, the deterministic filter and critic prompt in `expert.py`, and cohort ingestion in `ingest_cohort.py`. Its [README](discovery_lab/README.md) has the details.
+- `lemon_app/` is the app. `server.py` routes HTTP, `ranking.py` builds the feeds and the blind queue, `catalog.py` loads listings and embeddings (or the synthetic demo), `providers.py` calls Gemini and BFL, and `storage.py` wraps SQLite.
+- `tests/` covers the app through its HTTP API, with Gemini and BFL faked at the network boundary. CI runs Ruff, `tests/`, and the lab's policy and `discovery_ops` tests.
+
+## Data that stays local
+
+My vote and sighting databases (`personal_finder.sqlite`, `sell_tracker.sqlite`, `lemon_prospects.sqlite`), `.env` keys, cached embeddings in `.cache/`, my style notes (`taste_bible.md`, `personal_style.json`) and closet and inspiration photos are not in Git.
+
+## What's missing
+
+Everything here comes from one person. I haven't run a cohort with the randomized queue yet, so the headline number still carries the fatigue caveat. I also don't track whether the things I buy actually get worn.
