@@ -431,7 +431,7 @@ def diversify_feed(scored_items, limit=80, max_cat_run=1, max_brand_run=1, vecto
     cat_counts = {}
     recent_cats = []
     recent_brands = []
-    soft_share = {'outerwear': 0.36, 'knits': 0.25, 'accessories': 0.14, 'tops': 0.14, 'pants': 0.11, 'other': 0.06}
+    soft_share = {'outerwear': 0.24, 'knits': 0.28, 'tops': 0.24, 'accessories': 0.24, 'pants': 0.20, 'other': 0.08}
 
     short_vecs = None
     max_recent_sims = None
@@ -459,14 +459,14 @@ def diversify_feed(scored_items, limit=80, max_cat_run=1, max_brand_run=1, vecto
             brand = (item.get('brand') or '').strip().lower()
             penalty = 0.0
             if last_cat is not None and cat == last_cat:
-                penalty += 2.0
+                penalty += 2.2
             if last_brand is not None and brand == last_brand:
                 penalty += 0.65
-            if step >= 3:
+            if step >= 2:
                 share = cat_counts.get(cat, 0) / n_so_far
                 cap = soft_share.get(cat, 0.18)
                 if share > cap:
-                    penalty += 5.0 * (share - cap)
+                    penalty += 8.0 * (share - cap)
             if max_recent_sims is not None:
                 ms = float(max_recent_sims[i])
                 if ms > mmr_threshold:

@@ -56,21 +56,21 @@ python3 benchmark_bg_strip.py
 - **4-pillar critic (`discovery_lab/expert.py`):** On the top 37 ranked items from that 111-item pool (`10/37` liked, `27.0%` subset base rate), recommended 5 items (`4 BUY`, `1 MAYBE`) and passed on 32; `4/5` recommendations were real Dec 23 likes (`80%` precision, `4/10` recall; small sample `n = 37`, needs a fresh cohort).
 - **Within noise (inconclusive at n=527):** Online order replay (`0.728 -> 0.737`), last-40 weighting (`0.725`), and offline bandit replay (`47` vs `51` likes of `105`).
 
-## Fresh unseen cross-marketplace blind evaluation (`dec29`, `n = 1,355`)
+## Fresh unseen cross-marketplace blind evaluation (`dec29`, `n = 1,894`, complete)
 
-All models below were trained **only** on Dec 19-23 Depop/Vinted votes (`n = 1,292`) and frozen before scraping **1,929 unseen Grailed listings** (`dec29`). Ryan blindly rated **1,355** items (`163` likes, **`12.0%`** strict "standout piece" base rate) across a 4-arm randomized interleaved queue (`siglip`, `moda`, `combo`, `random`) with scores hidden:
+All models below were trained **only** on Dec 19-23 Depop/Vinted votes (`n = 1,292`) and frozen before scraping **1,929 unseen Grailed listings** (`dec29`). Every in-size item (**`n = 1,894`**) was blindly rated (`171` likes, **`9.03%`** strict "standout piece" base rate) across a 4-arm randomized interleaved queue (`siglip`, `moda`, `combo`, `random`) with scores hidden:
 
 | Frozen Model (zero retraining) | ROC-AUC | Avg Precision | NDCG@20 | Likes@20 | Likes@50 |
 |---|---:|---:|---:|---:|---:|
-| **MODA (fashion-tuned SigLIP)** | **`0.7824`** | **`0.4596`** | **`0.8787`** | **`17/20` (85%)** | **`33/50` (66%)** |
-| **SigLIP + MODA combo** | `0.7772` | `0.4562` | `0.8257` | `16/20` (80%) | `33/50` (66%) |
-| **Vanilla SigLIP** | `0.7690` | `0.4315` | `0.7918` | `15/20` (75%) | `30/50` (60%) |
-| *Random baseline (`12.0%`)* | *`0.5000`* | *`0.1203`* | - | *`2.4/20`* | *`6.0/50`* |
+| **MODA (fashion-tuned SigLIP)** | **`0.8180`** | **`0.4430`** | **`0.8787`** | **`17/20` (85%)** | **`33/50` (66%)** |
+| **SigLIP + MODA combo** | `0.8121` | `0.4394` | `0.8257` | `16/20` (80%) | `33/50` (66%) |
+| **Vanilla SigLIP** | `0.8037` | `0.4154` | `0.7918` | `15/20` (75%) | `30/50` (60%) |
+| *Random baseline (`9.03%`)* | *`0.5000`* | *`0.0903`* | - | *`1.8/20`* | *`4.5/50`* |
 
-- **7.1x precision lift at top 20 (`17/20` standout likes vs. `12.0%` base rate)** with zero-shot cross-marketplace generalization from Depop/Vinted to Grailed.
-- **Randomized blind arm hit rates across all 1,355 items:** `combo` `13.9%` (`47/339`), `moda` `13.6%` (`46/339`), `siglip` `13.6%` (`46/339`) vs. `random` `7.1%` (`24/338`) - ~2x lift across the entire queue.
-- **MODA vs. SigLIP paired bootstrap 95% CI:** AUC `+0.0135 [-0.0049, +0.0319]`, NDCG@20 `+0.0859 [-0.0672, +0.2700]` (MODA leads every metric; gap to vanilla SigLIP still crosses zero slightly).
-- **Per-category blind like rates (`dec29`):** Outerwear **`21.6%`** (`90/417`), Accessories **`14.3%`** (`11/77`), Knits **`9.9%`** (`35/355`), Pants **`5.1%`** (`19/374`), Tops **`3.8%`** (`12/320`). This confirmed quantitatively that Lemon is strongest as a **standout outerwear / knit / accessory finder** rather than a basics or secondhand-pants finder, and calibrated `diversify_feed`'s soft category shares accordingly.
+- **9.4x precision lift at top 20 (`17/20` standout likes vs. `9.03%` base rate)** and **7.3x lift at top 50 (`33/50`)** with zero-shot cross-marketplace generalization from Depop/Vinted to Grailed.
+- **Statistically significant MODA > SigLIP win (`n = 1,894`):** Paired bootstrap 95% CI on ROC-AUC is **`+0.0144 [+0.0006, +0.0274]`** (strictly above zero); NDCG@20 delta is `+0.0869 [-0.0665, +0.2552]`.
+- **Randomized blind arm hit rates across all 1,894 items:** `combo` `10.6%` (`50/473`), `moda` `10.1%` (`48/474`), `siglip` `9.9%` (`47/474`) vs. `random` `5.5%` (`26/473`).
+- **Per-category blind like rates (`dec29`):** Outerwear **`20.1%`** (`90/448`), Accessories **`9.7%`** (`14/144`), Knits **`8.5%`** (`36/423`), Pants **`3.6%`** (`19/532`), Tops **`3.5%`** (`12/347`). Secondhand pants are kept opt-in via the `Pants` filter pill, while Explore caps outerwear at `<= 25%` so knits, tops, and accessories stay evenly represented.
 
 ## Offline pipeline ablation, scaling & HTTP latency (`discovery_lab/benchmark_pipeline.py`)
 
