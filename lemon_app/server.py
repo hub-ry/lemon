@@ -38,12 +38,24 @@ CLOSET_DIR = Path('/Volumes/EXTREME/lemon-refs/closet')
 INSPO_DIR = Path('/Volumes/EXTREME/lemon-refs/inspo')
 SNAPSHOT_CACHE = OUT / 'snapshots'
 MANNEQUIN_CACHE = OUT / 'mannequins'
+BASES_DIR = OUT / 'tryon_lab/bases'
 SNAPSHOT_CACHE.mkdir(parents=True, exist_ok=True)
 MANNEQUIN_CACHE.mkdir(parents=True, exist_ok=True)
 
 SSL_CTX = ssl.create_default_context(cafile=certifi.where())
 TEXT_MODEL = 'gemini-2.5-flash'
-IMAGE_MODEL = 'gemini-2.5-flash-image'
+IMAGE_MODEL = 'gemini-3.1-flash-lite-image'
+BFL_KLEIN_URL = 'https://api.bfl.ai/v1/flux-2-klein-9b'
+
+PREBAKED_BASES = {
+    ('tops', 'tech_black_pants'): 'base_black_pants.png',
+    ('knits', 'tech_black_pants'): 'base_black_pants.png',
+    ('outerwear', 'tech_black_pants'): 'base_black_pants.png',
+    ('tops', 'tech_olive_pants'): 'base_olive_pants.png',
+    ('knits', 'tech_olive_pants'): 'base_olive_pants.png',
+    ('outerwear', 'tech_olive_pants'): 'base_olive_pants.png',
+    ('pants', 'charcoal_snap'): 'base_charcoal_top.png',
+}
 
 BOARDS = ['Outfits', 'Pants', 'Outerwear', 'Knits & Tops', 'Accessories']
 
@@ -107,11 +119,22 @@ def utc_now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
 
 
+def load_optional_env(key_name):
+    env_p = ROOT / '.env'
+    if not env_p.is_file():
+        return ''
+    for line in env_p.read_text().splitlines():
+        if line.startswith(f'{key_name}='):
+            return line.split('=', 1)[1].strip().strip('"').strip("'")
+    return ''
+
+
 class LemonState:
     def __init__(self):
         self.lock = threading.Lock()
         self._init_db()
         self.api_key = load_api_key()
+        self.bfl_key = load_optional_env('BFL_API_KEY')
         self.bible = BIBLE_PATH.read_text() if BIBLE_PATH.exists() else ''
         self.style_cfg = {
             **DEFAULT_STYLE_CONFIG,
@@ -755,65 +778,138 @@ class LemonState:
                 'one_liner': f'Could not run critic check: {type(exc).__name__}',
             }
 
-    def _mannequin_key(self, listing_key, closet_ids):
-        raw = f"v4|{listing_key or 'closet_only'}|{'+'.join(sorted(closet_ids))}"
+    def _mannequin_key(self, listing_key, closet_ids, backend='gemini'):
+        raw = f"v5|{backend}|{listing_key or 'closet_only'}|{'+'.join(sorted(closet_ids))}"
         return hashlib.sha256(raw.encode()).hexdigest()[:18]
 
-    def generate_mannequin(self, item_id=None, closet_ids=None, shoe_style='black leather lug-sole derbies'):
+    def _call_bfl_klein(self, prompt, img_b64_list, width=768, height=1152):
+        import time as _time
+        payload = {'prompt': prompt, 'width': width, 'height': height, 'output_format': 'png'}
+        for i, b64 in enumerate(img_b64_list[:4]):
+            payload['input_image' if i == 0 else f'input_image_{i + 1}'] = b64
+        req = urllib.request.Request(
+            BFL_KLEIN_URL,
+            data=json.dumps(payload).encode('utf-8'),
+            headers={'Content-Type': 'application/json', 'x-key': self.bfl_key},
+            method='POST',
+        )
+        with urllib.request.urlopen(req, timeout=30, context=SSL_CTX) as resp:
+            job = json.loads(resp.read().decode('utf-8'))
+        poll_url = job.get('polling_url') or f"https://api.bfl.ai/v1/get_result?id={job['id']}"
+        for _ in range(60):
+            _time.sleep(0.5)
+            preq = urllib.request.Request(poll_url, headers={'x-key': self.bfl_key})
+            with urllib.request.urlopen(preq, timeout=30, context=SSL_CTX) as presp:
+                st = json.loads(presp.read().decode('utf-8'))
+            if st.get('status') == 'Ready':
+                sample_url = st['result']['sample']
+                with urllib.request.urlopen(sample_url, timeout=30, context=SSL_CTX) as sresp:
+                    return sresp.read()
+            if st.get('status') in ('Error', 'Failed', 'Request Moderated', 'Content Moderated'):
+                raise RuntimeError(f"BFL error: {st}")
+        raise TimeoutError('BFL polling timed out')
+
+    def generate_mannequin(self, item_id=None, closet_ids=None, shoe_style='black leather lug-sole derbies', backend=''):
         closet_ids = [cid for cid in (closet_ids or []) if cid in self.closet_by_id]
         it = self.by_id.get(item_id) if item_id is not None else None
         if not closet_ids and it is not None:
             closet_ids = self.suggest_closet_pairings(it)
+        use_bfl = (backend == 'bfl' or (not backend and False)) and bool(self.bfl_key)
+        active_backend = 'bfl_klein_9b' if use_bfl else 'gemini_31_lite'
         lk = it['listing_key'] if it else 'studio_closet'
-        m_key = self._mannequin_key(lk, closet_ids)
+        m_key = self._mannequin_key(lk, closet_ids, backend=active_backend)
         out_path = MANNEQUIN_CACHE / f'{m_key}.png'
         if out_path.is_file():
-            return {'ok': True, 'mannequin_url': f'/photo/mannequin/{m_key}.png', 'cached': True, 'closet_ids': closet_ids}
+            return {'ok': True, 'mannequin_url': f'/photo/mannequin/{m_key}.png', 'cached': True, 'closet_ids': closet_ids, 'backend': active_backend}
+
+        # Prefer single-garment edit on a pre-baked 2:3 closet base mannequin (eliminates cross-garment bleed)
+        base_path = None
+        if it is not None and len(closet_ids) == 1:
+            base_name = PREBAKED_BASES.get((it.get('category'), closet_ids[0]))
+            if base_name and (BASES_DIR / base_name).is_file():
+                base_path = BASES_DIR / base_name
 
         parts = []
-        descriptions = []
-        idx = 1
-        if it is not None:
-            slot_lbl = {'pants': 'BOTTOMS ONLY', 'outerwear': 'OUTERWEAR ONLY', 'knits': 'TOP ONLY', 'tops': 'TOP ONLY', 'accessories': 'ACCESSORY ONLY'}.get(it.get('category'), 'FEATURED GARMENT')
-            parts.append({'inlineData': {'mimeType': 'image/jpeg', 'data': base64.b64encode(Path(it['path']).read_bytes()).decode('ascii')}})
-            # Omit seller SEO title spam so words like "Utility/Grunge" don't override the actual photo
-            descriptions.append(f"Image {idx} ({slot_lbl}): reproduce the exact garment photographed in Image {idx} - exact color, wash, pockets, and seam lines.")
-            idx += 1
-        for cid in closet_ids:
-            c = self.closet_by_id[cid]
-            c_slot = {'bottom': 'BOTTOMS ONLY', 'top': 'BASE TOP ONLY', 'mid': 'TOP ONLY', 'outer': 'OUTERWEAR ONLY'}.get(c.get('slot'), 'CLOSET PIECE')
-            parts.append({'inlineData': {'mimeType': 'image/jpeg', 'data': base64.b64encode(Path(c['path']).read_bytes()).decode('ascii')}})
-            descriptions.append(f"Image {idx} ({c_slot}): reproduce the exact garment photographed in Image {idx} ({c['desc']}).")
-            idx += 1
+        bfl_imgs = []
+        if base_path is not None and it is not None:
+            is_bottoms = it.get('category') == 'pants'
+            slot_phrase = 'ONLY the pants/trousers' if is_bottoms else 'ONLY the upper-body top/jacket/sweater'
+            keep_phrase = (
+                'top pullover, white tee hem, shoes, pose, full head-to-toe framing, and studio background'
+                if is_bottoms else
+                'pants, shoes, pose, full head-to-toe framing, and studio background'
+            )
+            base_b64 = base64.b64encode(base_path.read_bytes()).decode('ascii')
+            item_b64 = base64.b64encode(Path(it['path']).read_bytes()).decode('ascii')
+            parts.append({'inlineData': {'mimeType': 'image/png', 'data': base_b64}})
+            parts.append({'inlineData': {'mimeType': 'image/jpeg', 'data': item_b64}})
+            bfl_imgs = [base_b64, item_b64]
+            prompt = (
+                f"Edit Image 1 by replacing {slot_phrase} on the mannequin with the EXACT garment photographed in Image 2. "
+                f"Keep Image 1's {keep_phrase} completely identical from head to shoes (do not crop the head or shoes). "
+                "Reproduce Image 2's exact color, solid/faded wash, fabric weave, pocket layout, buttons/zippers, and seam structure literally - "
+                "preserve smooth plain panels if Image 2 has smooth plain panels; do not invent extra seams, knee patches, or distressing."
+            )
+        else:
+            descriptions = []
+            idx = 1
+            if it is not None:
+                slot_lbl = {'pants': 'BOTTOMS ONLY', 'outerwear': 'OUTERWEAR ONLY', 'knits': 'TOP ONLY', 'tops': 'TOP ONLY', 'accessories': 'ACCESSORY ONLY'}.get(it.get('category'), 'FEATURED GARMENT')
+                item_b64 = base64.b64encode(Path(it['path']).read_bytes()).decode('ascii')
+                parts.append({'inlineData': {'mimeType': 'image/jpeg', 'data': item_b64}})
+                bfl_imgs.append(item_b64)
+                descriptions.append(f"Image {idx} ({slot_lbl}): reproduce the exact garment photographed in Image {idx} - exact color, wash, pockets, and seam lines.")
+                idx += 1
+            for cid in closet_ids:
+                c = self.closet_by_id[cid]
+                c_slot = {'bottom': 'BOTTOMS ONLY', 'top': 'BASE TOP ONLY', 'mid': 'TOP ONLY', 'outer': 'OUTERWEAR ONLY'}.get(c.get('slot'), 'CLOSET PIECE')
+                c_b64 = base64.b64encode(Path(c['path']).read_bytes()).decode('ascii')
+                parts.append({'inlineData': {'mimeType': 'image/jpeg', 'data': c_b64}})
+                bfl_imgs.append(c_b64)
+                descriptions.append(f"Image {idx} ({c_slot}): reproduce the exact garment photographed in Image {idx} ({c['desc']}).")
+                idx += 1
 
-        figure_desc = self.style_cfg.get('mannequin_figure') or DEFAULT_STYLE_CONFIG['mannequin_figure']
-        prompt = (
-            f"Generate ONE vertical 3:4 portrait full-body editorial studio fashion lookbook photograph of a {figure_desc} "
-            "standing naturally head-to-toe against a minimal "
-            "warm light-stone studio backdrop (#ebe9e4). Dress the figure accurately in ALL of the following real garments "
-            "(no cutouts, realistic fabric drape and shadows):\n"
-            + "\n".join(f"- {d}" for d in descriptions)
-            + f"\n- Footwear: clean {shoe_style}."
-            + "\nEach reference image controls ONLY its own garment slot - keep each piece's exact color, pattern, and seam construction independent of the other pieces. "
-            + "If an outer jacket or zip hoodie is open with no base tee specified, layer a plain heavyweight white tee underneath. "
-            + "Keep trousers relaxed and loose with clean break over the shoes. Clean catalog lighting, vertical portrait framing, full body from head to shoes, zero text or watermarks."
-        )
-        parts.append({'text': prompt})
+            figure_desc = self.style_cfg.get('mannequin_figure') or DEFAULT_STYLE_CONFIG['mannequin_figure']
+            prompt = (
+                f"Generate ONE vertical 2:3 portrait full-body editorial studio fashion lookbook photograph of a {figure_desc} "
+                "standing naturally head-to-toe against a minimal warm light-stone studio backdrop (#ebe9e4). "
+                "Dress the figure accurately in ALL of the following real garments (no cutouts, realistic fabric drape and shadows):\n"
+                + "\n".join(f"- {d}" for d in descriptions)
+                + f"\n- Footwear: clean {shoe_style}."
+                + "\nEach reference image controls ONLY its own garment slot - keep each piece's exact color, pattern, and seam construction independent. "
+                + "If an outer jacket or zip hoodie is open with no base tee specified, layer a plain heavyweight white tee underneath. "
+                + "Keep trousers relaxed and loose with clean break over the shoes. Full body head-to-shoes, zero text or watermarks."
+            )
 
-        payload = {
-            'contents': [{'role': 'user', 'parts': parts}],
-            'generationConfig': {'responseModalities': ['IMAGE']},
-        }
-        url = f'https://generativelanguage.googleapis.com/v1beta/models/{IMAGE_MODEL}:generateContent?key={self.api_key}'
-        req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), headers={'Content-Type': 'application/json'}, method='POST')
         try:
-            with urllib.request.urlopen(req, timeout=75, context=SSL_CTX) as resp:
-                body = json.loads(resp.read().decode('utf-8'))
-            img_part = next((p for p in body['candidates'][0]['content']['parts'] if 'inlineData' in p), None)
-            if not img_part:
-                return {'ok': False, 'error': 'Model returned no image'}
-            out_path.write_bytes(base64.b64decode(img_part['inlineData']['data']))
-            return {'ok': True, 'mannequin_url': f'/photo/mannequin/{m_key}.png', 'cached': False, 'closet_ids': closet_ids}
+            if use_bfl:
+                raw_img = self._call_bfl_klein(prompt, bfl_imgs, width=768, height=1152)
+            else:
+                parts.append({'text': prompt})
+                payload = {
+                    'contents': [{'role': 'user', 'parts': parts}],
+                    'generationConfig': {
+                        'responseModalities': ['IMAGE'],
+                        'imageConfig': {'aspectRatio': '2:3'},
+                    },
+                }
+                url = f'https://generativelanguage.googleapis.com/v1beta/models/{IMAGE_MODEL}:generateContent?key={self.api_key}'
+                req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), headers={'Content-Type': 'application/json'}, method='POST')
+                with urllib.request.urlopen(req, timeout=75, context=SSL_CTX) as resp:
+                    body = json.loads(resp.read().decode('utf-8'))
+                img_part = next((p for p in body['candidates'][0]['content']['parts'] if 'inlineData' in p), None)
+                if not img_part:
+                    return {'ok': False, 'error': 'Model returned no image'}
+                raw_img = base64.b64decode(img_part['inlineData']['data'])
+            out_path.write_bytes(raw_img)
+            return {
+                'ok': True,
+                'mannequin_url': f'/photo/mannequin/{m_key}.png',
+                'cached': False,
+                'closet_ids': closet_ids,
+                'backend': active_backend,
+                'prebaked': base_path is not None,
+            }
         except Exception as exc:
             return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
 
@@ -984,7 +1080,8 @@ def serve(port):
                 item_id = body.get('item_id')
                 closet_ids = body.get('closet_ids') or []
                 shoes = body.get('shoes') or 'black leather lug-sole derbies'
-                return self._json(state.generate_mannequin(item_id=item_id, closet_ids=closet_ids, shoe_style=shoes))
+                backend = body.get('backend') or ''
+                return self._json(state.generate_mannequin(item_id=item_id, closet_ids=closet_ids, shoe_style=shoes, backend=backend))
             if path == '/api/cohort_vote':
                 state.save_cohort_vote(
                     body.get('cohort_id', ''),
