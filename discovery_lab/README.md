@@ -1,6 +1,6 @@
 # Lemon discovery lab
 
-This is an offline experiment. The live swipe deck keeps its existing behavior.
+These are offline experiments. The app in ../lemon_app imports the shared ranking code from here.
 Run from this directory with the external image cache mounted. The local Python
 used here was /usr/local/bin/python3. Dependencies are numpy, scikit-learn,
 threadpoolctl, Pillow, torch, transformers, safetensors and pytest.
