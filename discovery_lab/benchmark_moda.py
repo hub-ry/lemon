@@ -1,7 +1,6 @@
 """Benchmark HopitAI/moda-fashion-distilled against SigLIP on Dec 19 -> Dec 23."""
 import json
 import sys
-from pathlib import Path
 
 import numpy as np
 import torch
@@ -131,7 +130,7 @@ def main():
     dup_siglip = sim_siglip.max(axis=1) > 0.95
     dup_moda = sim_moda.max(axis=1) > 0.95
     dup_any = dup_siglip | dup_moda
-    print(f'\n=== Near-Duplicate Audit (train-test cosine > 0.95) ===')
+    print('\n=== Near-Duplicate Audit (train-test cosine > 0.95) ===')
     print(f'Flagged test items: siglip={dup_siglip.sum()}, moda={dup_moda.sum()}, union={dup_any.sum()} (likes among flagged={truth[dup_any].sum()})')
     clean = ~dup_any
     for name in ('siglip', 'moda', 'siglip+moda'):

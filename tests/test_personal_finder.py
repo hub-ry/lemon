@@ -29,7 +29,6 @@ from personal_finder.ranker import (
     DEFAULT_MODEL_ID,
     build_jev_decisions_payload,
     parse_jev_decisions_response,
-    score_listing,
     score_unscored_listings,
 )
 from personal_finder.store import ListingRecord, PersonalFinderStore, PersonalScore

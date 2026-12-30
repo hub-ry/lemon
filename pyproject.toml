@@ -27,7 +27,11 @@ ml = [
 ]
 dev = [
     "pytest>=8.0.0",
+    "ruff>=0.6.0",
 ]
+
+[tool.ruff.lint]
+select = ["E9", "F"]
 
 [tool.setuptools.packages.find]
 include = ["lemon_app*", "discovery_lab*", "personal_finder*", "swipe_deck*"]

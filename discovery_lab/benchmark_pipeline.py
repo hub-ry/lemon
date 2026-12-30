@@ -1,28 +1,34 @@
-"""Ablation study of the complete production ranking pipeline, learned weights, and scaling benchmark."""
+"""Shared-code pipeline ablation, p50/p95/p99 scaling, and live HTTP concurrency benchmark."""
+import concurrent.futures
 import json
 import sqlite3
 import statistics
+import sys
+import threading
 import time
+import tracemalloc
+import urllib.request
 from collections import Counter
-from pathlib import Path
 
 import numpy as np
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
-from sklearn.model_selection import StratifiedKFold
-from sklearn.preprocessing import StandardScaler, normalize
+from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
 from discovery_ops import (
+    combine_rank_score,
     compute_deal_signal,
     diversify_feed,
-    effective_max_price,
+    fit_meta_ranker,
     infer_category,
     multi_interest_scores,
 )
 from expert import deterministic_reject_reason
 from extract import OUT, ROOT
 from policy import fit
+
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 def load_brand_medians_strict(train_rows):
@@ -114,31 +120,23 @@ def run_ablation():
             'id': i, 'category': cat, 'brand': r.get('brand') or '', 'price': r.get('price'),
         })
 
-    # Fit base classifiers on Dec 19, plus 5-fold out-of-fold taste scores to learn stacking weights cleanly.
+    # Shared production meta-ranker (zero clipping, zero train/serve skew).
+    weights = fit_meta_ranker(cmb_nb[:n], inspo_aff[:n], deal_boosts[:n], y[:n], fit)
     with threadpool_limits(limits=1):
         s_raw_test = fit(cmb_raw[:n], y[:n]).decision_function(cmb_raw[n:])
         s_nb_test = fit(cmb_nb[:n], y[:n]).decision_function(cmb_nb[n:])
-
-        oof_nb = np.zeros(n, dtype=np.float64)
-        skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=7)
-        for tr, va in skf.split(cmb_nb[:n], y[:n]):
-            oof_nb[va] = fit(cmb_nb[tr], y[tr]).decision_function(cmb_nb[va])
-
-        X_tr = np.column_stack([oof_nb, inspo_aff[:n], deal_boosts[:n]])
-        X_te = np.column_stack([s_nb_test, inspo_aff[n:], deal_boosts[n:]])
-        scaler = StandardScaler().fit(X_tr)
-        meta = LogisticRegression(C=0.5, max_iter=1000).fit(scaler.transform(X_tr), y[:n])
-        s_learned = meta.decision_function(scaler.transform(X_te))
-        raw_coef = meta.coef_[0] / scaler.scale_
 
     truth = y[n:]
     test_items = items_all[n:]
     inspo_te = inspo_aff[n:]
     deal_te = deal_boosts[n:]
+    s_learned = np.array([
+        combine_rank_score(float(s_nb_test[i]), float(inspo_te[i]), float(deal_te[i]), weights)
+        for i in range(len(truth))
+    ])
 
-    print('=== Learned meta-stacker coefficients (5-fold OOF on Dec 19, zero leakage) ===')
-    print(f'  w_taste_nobg={raw_coef[0]:+.3f}  w_inspo_maxpool={raw_coef[1]:+.3f}  w_deal_boost={raw_coef[2]:+.3f}')
-    print(f'  standardized coefs: taste={meta.coef_[0][0]:+.3f}  inspo={meta.coef_[0][1]:+.3f}  deal={meta.coef_[0][2]:+.3f}\n')
+    print('=== Shared unclipped OOF meta-ranker (Dec 19 train, used identically in prod) ===')
+    print(f"  weights={weights}\n")
 
     for title, mask in [
         (f'Full Dec 23 test set (n={len(truth)}, likes={truth.sum()}, base={truth.mean()*100:.1f}%)', np.ones(len(truth), dtype=bool)),
@@ -151,40 +149,110 @@ def run_ablation():
         eval_ranker('2. combo_nobg', yt, s_nb_test[mask], it_sub)
         eval_ranker('3. inspo_maxpool only', yt, inspo_te[mask], it_sub)
         eval_ranker('4. nobg + deal_boost', yt, (s_nb_test + deal_te)[mask], it_sub)
-        eval_ranker('5. hand_tuned_prod', yt, (0.65 * s_nb_test + 3.2 * inspo_te + deal_te)[mask], it_sub)
-        eval_ranker('6. learned_meta_stacker', yt, s_learned[mask], it_sub)
-        eval_ranker('7. hand_tuned + diversify', yt, (0.65 * s_nb_test + 3.2 * inspo_te + deal_te)[mask], it_sub, diversify=True, vectors=cmb_raw)
-        eval_ranker('8. learned + diversify', yt, s_learned[mask], it_sub, diversify=True, vectors=cmb_raw)
+        eval_ranker('5. learned_prod (shared)', yt, s_learned[mask], it_sub)
+        eval_ranker('6. learned_prod + diversify', yt, s_learned[mask], it_sub, diversify=True, vectors=cmb_raw)
         print()
 
+    return cmb_raw, inspo_mat
 
-def run_scaling_benchmark():
-    print('=== Diversification & Multi-Interest Scaling Benchmark ===')
+
+def _pct_summary(times_ms):
+    arr = np.array(times_ms, dtype=np.float64)
+    return float(np.percentile(arr, 50)), float(np.percentile(arr, 95)), float(np.percentile(arr, 99))
+
+
+def run_scaling_benchmark(real_vecs, real_anchors):
+    """Benchmark warm-up + p50/p95/p99 latency & peak memory on realistic perturbed catalog embeddings."""
+    print('=== Realistic-Distribution Scaling Benchmark (3 warmups, 15 runs, p50/p95/p99) ===')
     rng = np.random.default_rng(42)
     cats = ['outerwear', 'pants', 'knits', 'tops', 'accessories']
     brands = [f'Brand{i}' for i in range(60)]
-    anchors = normalize(rng.standard_normal((52, 1536)).astype(np.float32))
+    anchors = real_anchors if len(real_anchors) else normalize(rng.standard_normal((52, real_vecs.shape[1])).astype(np.float32))
 
     for n in (1_000, 10_000, 100_000):
-        vecs = normalize(rng.standard_normal((n, 1536)).astype(np.float32))
+        # Bootstrap real catalog embeddings with small unit-sphere noise so MMR density matches production.
+        idx = rng.integers(0, len(real_vecs), size=n)
+        noise = rng.normal(0.0, 0.03, size=(n, real_vecs.shape[1])).astype(np.float32)
+        vecs = normalize(real_vecs[idx] + noise)
         scores = rng.standard_normal(n).astype(np.float32)
         scored = [
             (float(scores[i]), {'id': i, 'category': cats[i % len(cats)], 'brand': brands[i % len(brands)]})
             for i in range(n)
         ]
 
-        t0 = time.perf_counter()
+        for _ in range(3):
+            diversify_feed(scored, limit=80, vectors=vecs)
+
+        mi_times, div_times = [], []
+        runs = 15 if n <= 10_000 else 7
+        for _ in range(runs):
+            t0 = time.perf_counter()
+            _ = multi_interest_scores(vecs, anchors, top_m=3)
+            mi_times.append((time.perf_counter() - t0) * 1000)
+
+            t1 = time.perf_counter()
+            _ = diversify_feed(scored, limit=80, vectors=vecs)
+            div_times.append((time.perf_counter() - t1) * 1000)
+
+        # Measure peak Python allocation separately so tracemalloc hooks do not skew latency.
+        tracemalloc.start()
         _ = multi_interest_scores(vecs, anchors, top_m=3)
-        t_mi = (time.perf_counter() - t0) * 1000
-
-        t1 = time.perf_counter()
         _ = diversify_feed(scored, limit=80, vectors=vecs)
-        t_div = (time.perf_counter() - t1) * 1000
+        _, peak_bytes = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
 
-        mem_mb = vecs.nbytes / (1024 * 1024)
-        print(f'  N={n:7,d} | vec_mem={mem_mb:6.1f} MB | multi_interest={t_mi:7.1f} ms | diversify_feed(limit=80)={t_div:7.1f} ms')
+        mi50, mi95, _ = _pct_summary(mi_times)
+        d50, d95, d99 = _pct_summary(div_times)
+        vec_mb = vecs.nbytes / (1024 * 1024)
+        peak_mb = peak_bytes / (1024 * 1024)
+        print(
+            f'  N={n:7,d} | vecs={vec_mb:5.1f} MB | peak_alloc={peak_mb:5.1f} MB | '
+            f'multi_interest p50={mi50:5.1f}ms p95={mi95:5.1f}ms | '
+            f'diversify p50={d50:5.1f}ms p95={d95:5.1f}ms p99={d99:5.1f}ms'
+        )
+    print()
+
+
+def run_http_benchmark():
+    """Benchmark actual end-to-end HTTP GET /api/feed sequential and 8-way concurrent latency."""
+    from lemon_app.server import create_server
+
+    server, _ = create_server(port=0, demo=False)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    url = f'http://127.0.0.1:{port}/api/feed?max_price=bands'
+    try:
+        for _ in range(3):
+            urllib.request.urlopen(url, timeout=10).read()
+
+        seq_ms = []
+        for _ in range(30):
+            t0 = time.perf_counter()
+            urllib.request.urlopen(url, timeout=10).read()
+            seq_ms.append((time.perf_counter() - t0) * 1000)
+        s50, s95, s99 = _pct_summary(seq_ms)
+
+        def fetch_one(_):
+            t0 = time.perf_counter()
+            urllib.request.urlopen(url, timeout=10).read()
+            return (time.perf_counter() - t0) * 1000
+
+        t_start = time.perf_counter()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            conc_ms = list(pool.map(fetch_one, range(40)))
+        wall_s = time.perf_counter() - t_start
+        c50, c95, c99 = _pct_summary(conc_ms)
+        rps = len(conc_ms) / wall_s
+        print('=== End-to-End HTTP GET /api/feed Benchmark (live catalog) ===')
+        print(f'  Sequential (30 reqs):    p50={s50:5.1f}ms  p95={s95:5.1f}ms  p99={s99:5.1f}ms')
+        print(f'  8-Concurrent (40 reqs):  p50={c50:5.1f}ms  p95={c95:5.1f}ms  p99={c99:5.1f}ms  throughput={rps:5.1f} req/s')
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 if __name__ == '__main__':
-    run_ablation()
-    run_scaling_benchmark()
+    cmb_raw, inspo_mat = run_ablation()
+    run_scaling_benchmark(cmb_raw, inspo_mat)
+    run_http_benchmark()

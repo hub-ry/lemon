@@ -8,7 +8,7 @@ import numpy as np
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
-from discovery_ops import compute_deal_signal, infer_category, multi_interest_scores, normalize_size
+from discovery_ops import compute_deal_signal, fit_meta_ranker, infer_category, multi_interest_scores, normalize_size
 from expert import deterministic_reject_reason
 from extract import OUT
 from policy import fit
@@ -224,8 +224,13 @@ class CatalogIndex:
             except Exception:
                 self.inspo_vecs = None
 
-        # Fit Explore blending weights from 5-fold OOF votes rather than hand-tuned constants.
-        self._fit_rank_weights(taste_x, y, len(rows))
+        # Fit unclipped Explore blending weights via shared 5-fold OOF meta-ranker.
+        n_arch = len(rows)
+        deals_a = np.array([
+            self.items[i]['deal']['boost'] if self.items[i].get('deal') else 0.0
+            for i in range(n_arch)
+        ], dtype=np.float64)
+        self.rank_weights = fit_meta_ranker(taste_x, self.inspo_affinity[:n_arch], deals_a, y, fit)
 
         self.closet = []
         for c in self.style_cfg.get('closet') or []:
@@ -233,34 +238,6 @@ class CatalogIndex:
             if p.is_file():
                 self.closet.append({**c, 'photo': f'/photo/closet/{c["file"]}', 'path': str(p)})
         self.closet_by_id = {c['id']: c for c in self.closet}
-
-    def _fit_rank_weights(self, taste_x, y, n_archive):
-        from sklearn.linear_model import LogisticRegression
-        from sklearn.model_selection import StratifiedKFold
-        from sklearn.preprocessing import StandardScaler
-
-        if n_archive < 40 or len(np.unique(y)) < 2:
-            self.rank_weights = {'taste': 1.0, 'inspo': 0.0, 'deal': 0.5}
-            return
-        with threadpool_limits(limits=1):
-            oof = np.zeros(n_archive, dtype=np.float64)
-            skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=7)
-            for tr, va in skf.split(taste_x, y):
-                oof[va] = fit(taste_x[tr], y[tr]).decision_function(taste_x[va])
-            inspo_a = self.inspo_affinity[:n_archive]
-            deals_a = np.array([
-                self.items[i]['deal']['boost'] if self.items[i].get('deal') else 0.0
-                for i in range(n_archive)
-            ], dtype=np.float64)
-            X = np.column_stack([oof, inspo_a, deals_a])
-            scaler = StandardScaler().fit(X)
-            meta = LogisticRegression(C=0.5, max_iter=1000).fit(scaler.transform(X), y)
-            w = meta.coef_[0] / np.where(scaler.scale_ > 0, scaler.scale_, 1.0)
-        self.rank_weights = {
-            'taste': max(0.1, round(float(w[0]), 4)),
-            'inspo': max(0.0, round(float(w[1]), 4)),
-            'deal': max(0.0, round(float(w[2]), 4)),
-        }
 
     def _load_synthetic_demo(self):
         """Build a reproducible offline demo catalog with synthetic swatch photos (no external drives needed)."""
@@ -312,34 +289,6 @@ class CatalogIndex:
             {'id': 'charcoal_snap', 'name': 'Charcoal Snap Fleece', 'slot': 'mid', 'photo': '/photo/item/2', 'path': self.items[2]['path'], 'desc': 'charcoal fleece'},
         ]
         self.closet_by_id = {c['id']: c for c in self.closet}
-
-    def _fit_rank_weights(self, taste_x, y, n_archive):
-        from sklearn.linear_model import LogisticRegression
-        from sklearn.model_selection import StratifiedKFold
-        from sklearn.preprocessing import StandardScaler
-
-        if n_archive < 40 or len(np.unique(y)) < 2:
-            self.rank_weights = {'taste': 1.0, 'inspo': 0.0, 'deal': 0.5}
-            return
-        with threadpool_limits(limits=1):
-            oof = np.zeros(n_archive, dtype=np.float64)
-            skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=7)
-            for tr, va in skf.split(taste_x, y):
-                oof[va] = fit(taste_x[tr], y[tr]).decision_function(taste_x[va])
-            inspo_a = self.inspo_affinity[:n_archive]
-            deals_a = np.array([
-                self.items[i]['deal']['boost'] if self.items[i].get('deal') else 0.0
-                for i in range(n_archive)
-            ], dtype=np.float64)
-            X = np.column_stack([oof, inspo_a, deals_a])
-            scaler = StandardScaler().fit(X)
-            meta = LogisticRegression(C=0.5, max_iter=1000).fit(scaler.transform(X), y)
-            w = meta.coef_[0] / np.where(scaler.scale_ > 0, scaler.scale_, 1.0)
-        self.rank_weights = {
-            'taste': max(0.1, round(float(w[0]), 4)),
-            'inspo': max(0.0, round(float(w[1]), 4)),
-            'deal': max(0.0, round(float(w[2]), 4)),
-        }
 
     def get_flagged_items(self):
         out = []

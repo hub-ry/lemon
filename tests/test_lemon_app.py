@@ -3,7 +3,6 @@ import json
 import threading
 import urllib.request
 
-from lemon_app.providers import VisionProviders
 from lemon_app.server import LemonApp, create_server
 from lemon_app.storage import ProspectStore
 

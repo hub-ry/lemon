@@ -208,12 +208,15 @@ def encode_both_encoders(rows, strip_bg=False):
     return siglip_x, moda_x
 
 
-def load_historical_train():
-    """Return historical rated vectors + labels + seen keys/digests to prevent leakage."""
+def load_historical_train(strip_bg=True):
+    """Return historical rated vectors + labels + seen keys/digests (aligned with bg-strip mode)."""
     photos = np.load(OUT / 'photos.npz')
     hist_rows = json.loads(str(photos['rows']))
-    siglip_hist = normalize(np.load(OUT / 'siglip.npz')['x'])
-    moda_hist = normalize(np.load(OUT / 'moda.npz')['x'])
+    use_nobg = strip_bg and (OUT / 'siglip_nobg.npz').is_file() and (OUT / 'moda_nobg.npz').is_file()
+    sig_file = 'siglip_nobg.npz' if use_nobg else 'siglip.npz'
+    mod_file = 'moda_nobg.npz' if use_nobg else 'moda.npz'
+    siglip_hist = normalize(np.load(OUT / sig_file)['x'])
+    moda_hist = normalize(np.load(OUT / mod_file)['x'])
     combo_hist = normalize(np.hstack([siglip_hist, moda_hist]))
     y_hist = np.array([int(r['label'] == 1) for r in hist_rows])
     seen_keys = {r['listing_key'] for r in hist_rows}
@@ -227,12 +230,19 @@ def load_historical_train():
     return siglip_hist, moda_hist, combo_hist, y_hist, seen_keys, seen_digests
 
 
-def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=False):
+def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=True):
     raw_records = load_raw_records(input_path)
     if not raw_records:
         raise SystemExit(f'No JSON records found in {input_path}')
 
-    siglip_hist, moda_hist, combo_hist, y_hist, seen_keys, seen_digests = load_historical_train()
+    # Keep fresh cohort and historical training vectors in the exact same embedding space.
+    if strip_bg:
+        try:
+            import rembg  # noqa: F401
+        except ImportError:
+            strip_bg = False
+
+    siglip_hist, moda_hist, combo_hist, y_hist, seen_keys, seen_digests = load_historical_train(strip_bg=strip_bg)
 
     # Deduplicate by listing_key and normalized URL, excluding any historically voted item
     unique = []
@@ -316,6 +326,7 @@ def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=Fal
         'cohort_id': cohort_id,
         'input_path': str(input_path),
         'frozen_at': frozen_at,
+        'strip_bg': bool(strip_bg),
         'train_n': int(len(y_hist)),
         'train_likes': int(y_hist.sum()),
         'total_raw': len(raw_records),
@@ -420,12 +431,12 @@ def main():
     ap.add_argument('--cohort', default='dec29', help='Cohort name (default: dec29)')
     ap.add_argument('--eval', action='store_true', help='Print evaluation metrics for an existing cohort')
     ap.add_argument('--workers', type=int, default=12)
-    ap.add_argument('--strip-bg', action='store_true', help='Strip backgrounds in memory before embedding (display photos untouched)')
+    ap.add_argument('--no-strip-bg', action='store_true', help='Use raw listing photos instead of background-stripped embeddings')
     args = ap.parse_args()
     if args.eval:
         print(json.dumps(evaluate_cohort(args.cohort), indent=2))
     elif args.input:
-        ingest_cohort(Path(args.input), args.cohort, max_workers=args.workers, strip_bg=args.strip_bg)
+        ingest_cohort(Path(args.input), args.cohort, max_workers=args.workers, strip_bg=not args.no_strip_bg)
     else:
         ap.error('Provide input JSONL path or --eval')
 

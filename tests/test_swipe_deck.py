@@ -1365,7 +1365,6 @@ class Pass3RegressionTests(unittest.TestCase):
     def test_m8_score_unscored_batch_lock_and_nonblocking_vote(self) -> None:
         import concurrent.futures
         from unittest import mock
-        from personal_finder.store import PersonalScore
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -338,6 +338,46 @@ def multi_interest_scores(item_vecs, anchor_vecs, top_m=3):
     return top_vals.mean(axis=1)
 
 
+def fit_meta_ranker(taste_x, inspo_scores, deal_boosts, y, base_fit_fn):
+    """Learn unclipped Explore stacking weights via 5-fold OOF logits (shared by prod and benchmark)."""
+    import numpy as np
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import StratifiedKFold
+    from sklearn.preprocessing import StandardScaler
+    from threadpoolctl import threadpool_limits
+
+    n = len(y)
+    if n < 40 or len(np.unique(y)) < 2:
+        return {'taste': 1.0, 'inspo': 0.0, 'deal': 0.0, 'std_coefs': [1.0, 0.0, 0.0]}
+
+    with threadpool_limits(limits=1):
+        oof = np.zeros(n, dtype=np.float64)
+        skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=7)
+        for tr, va in skf.split(taste_x, y):
+            oof[va] = base_fit_fn(taste_x[tr], y[tr]).decision_function(taste_x[va])
+        X = np.column_stack([oof, inspo_scores, deal_boosts])
+        scaler = StandardScaler().fit(X)
+        meta = LogisticRegression(C=0.5, max_iter=1000).fit(scaler.transform(X), y)
+        raw_w = meta.coef_[0] / np.where(scaler.scale_ > 0, scaler.scale_, 1.0)
+        std_w = meta.coef_[0]
+
+    return {
+        'taste': round(float(raw_w[0]), 6),
+        'inspo': round(float(raw_w[1]), 6),
+        'deal': round(float(raw_w[2]), 6),
+        'std_coefs': [round(float(v), 4) for v in std_w],
+    }
+
+
+def combine_rank_score(taste_score, inspo_sim, deal_boost, weights):
+    """Apply learned stacking weights identically in production ranking and offline benchmarks."""
+    return (
+        weights['taste'] * taste_score
+        + weights['inspo'] * inspo_sim
+        + weights['deal'] * deal_boost
+    )
+
+
 def diversify_feed(scored_items, limit=80, max_cat_run=1, max_brand_run=1, vectors=None, mmr_threshold=0.84):
     """Per-category z-score normalization + greedy category, brand, and visual MMR interleaving."""
     import math

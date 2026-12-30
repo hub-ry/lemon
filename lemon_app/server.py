@@ -22,7 +22,6 @@ from lemon_app.config import (  # noqa: E402
     DB_PATH,
     INSPO_DIR,
     LENS_CROP_DIR,
-    MANNEQUIN_CACHE,
     STATIC_DIR,
     load_optional_env,
     load_style_config,

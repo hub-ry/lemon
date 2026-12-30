@@ -8,6 +8,7 @@ from sklearn.preprocessing import normalize
 
 from discovery_ops import (
     CATEGORY_PRICE_CAPS,
+    combine_rank_score,
     discover_brands_for_scores,
     diversify_feed,
     effective_max_price,
@@ -196,11 +197,10 @@ class FeedEngine:
                 if include_terms:
                     rank_score += 0.9 * (exact_hits / len(include_terms)) + 0.35 * min(exp_hits, 3)
             else:
-                rw = self.catalog.rank_weights
                 click_boost = 0.0
                 if click_mat is not None:
                     click_boost = 0.45 * float(((click_mat @ vec) * click_w).max())
-                rank_score = rw['taste'] * it['taste_score'] + rw['inspo'] * inspo_sim + rw['deal'] * deal_boost + click_boost
+                rank_score = combine_rank_score(it['taste_score'], inspo_sim, deal_boost, self.catalog.rank_weights) + click_boost
                 if active_thread:
                     t_hits = sum(1 for w in thread_words if w in hay)
                     rank_score = 0.50 * rank_score + 1.15 * min(t_hits, 3)
