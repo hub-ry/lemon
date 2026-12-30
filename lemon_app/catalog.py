@@ -5,6 +5,7 @@ import statistics
 from pathlib import Path
 
 import numpy as np
+from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
@@ -14,6 +15,22 @@ from extract import OUT
 from policy import fit
 
 from lemon_app.config import CLOSET_DIR, COHORTS_DIR, INSPO_DIR, ROOT
+
+
+def oof_decision_scores(X, y, n_splits=5):
+    """Score training items out-of-fold so archived rows never carry overfit in-sample scores."""
+    y_arr = np.asarray(y, dtype=int)
+    pos = int(y_arr.sum())
+    neg = int(len(y_arr) - pos)
+    k = min(n_splits, pos, neg)
+    if k < 2:
+        return np.zeros(len(y_arr), dtype=np.float64)
+    oof = np.zeros(len(y_arr), dtype=np.float64)
+    skf = StratifiedKFold(n_splits=k, shuffle=True, random_state=42)
+    with threadpool_limits(limits=1):
+        for tr, va in skf.split(X, y_arr):
+            oof[va] = fit(X[tr], y_arr[tr]).decision_function(X[va])
+    return oof
 
 
 class CatalogIndex:
@@ -81,8 +98,8 @@ class CatalogIndex:
             mod_nb = normalize(np.load(mod_nb_p)['x'])
             if len(sig_nb) == len(rows) and len(mod_nb) == len(rows):
                 taste_x = normalize(np.hstack([sig_nb, mod_nb]))
-        with threadpool_limits(limits=1):
-            base_scores = fit(taste_x, y).decision_function(taste_x)
+        # Score archived training rows out-of-fold so they never carry overfit in-sample scores.
+        base_scores = oof_decision_scores(taste_x, y)
 
         expert_map = {}
         for fname in ('expert_40_v2.json', 'expert_40.json'):
@@ -118,6 +135,7 @@ class CatalogIndex:
                 'source': 'depop' if lk.startswith('depop:') else 'vinted',
                 'cohort': 'archive',
                 'is_fresh': False,
+                'is_training_item': True,
                 'title': title,
                 'brand': r.get('brand') or '',
                 'size': size,
@@ -165,6 +183,7 @@ class CatalogIndex:
                         'source': cr.get('source') or 'web',
                         'cohort': cid,
                         'is_fresh': True,
+                        'is_training_item': False,
                         'title': cr.get('title') or '',
                         'brand': cr.get('brand') or '',
                         'size': c_size,
@@ -271,12 +290,38 @@ class CatalogIndex:
             sz = normalize_size(size_raw, title)['canonical'] or size_raw
             item = {
                 'id': idx, 'listing_key': lk, 'source': 'demo', 'cohort': 'demo', 'is_fresh': True,
+                'is_training_item': False,
                 'title': title, 'brand': brand, 'size': sz, 'price': price, 'category': cat,
                 'deal': compute_deal_signal(price, brand, self.brand_med),
                 'url': f'https://example.com/{lk}', 'path': str(p), 'photo': f'/photo/item/{idx}',
                 'taste_score': round(1.2 - idx * 0.1, 4), 'frozen_siglip': 0.5, 'frozen_moda': 0.6, 'frozen_combo': 0.55,
-                'past_vote': vote, 'in_size_ok': True, 'reject_reason': None, 'expert': None, 'auth': None,
+                'past_vote': None, 'in_size_ok': True, 'reject_reason': None, 'expert': None, 'auth': None,
                 'photo_quality': 0.55 if idx == 3 else 0.82,
+            }
+            self.items.append(item)
+            self.by_id[idx] = item
+            self.by_key[lk] = item
+            vecs.append(raw_v)
+
+        # Include archived training rows so tests enforce that live Explore never leaks training votes.
+        train_fixtures = [
+            ('demo:train1', 'Barbour', 'Archived Training Waxed Jacket', 'XL', 95.0, 'outerwear', (44, 56, 42), [0.95, 0.15, 0.05, 0.0], 1),
+            ('demo:train2', 'Woolrich', 'Archived Training Wool Knit', 'L', 40.0, 'knits', (52, 52, 56), [0.15, 0.85, 0.35, 0.1], 0),
+        ]
+        for lk, brand, title, size_raw, price, cat, rgb, raw_v, vote in train_fixtures:
+            idx = len(self.items)
+            p = img_dir / f'demo_{idx}.jpg'
+            if not p.is_file():
+                Image.new('RGB', (240, 300), rgb).save(p, format='JPEG')
+            item = {
+                'id': idx, 'listing_key': lk, 'source': 'demo', 'cohort': 'archive', 'is_fresh': False,
+                'is_training_item': True,
+                'title': title, 'brand': brand, 'size': size_raw, 'price': price, 'category': cat,
+                'deal': compute_deal_signal(price, brand, self.brand_med),
+                'url': f'https://example.com/{lk}', 'path': str(p), 'photo': f'/photo/item/{idx}',
+                'taste_score': 2.5 if vote else -1.5, 'frozen_siglip': 0.0, 'frozen_moda': 0.0, 'frozen_combo': 0.0,
+                'past_vote': vote, 'in_size_ok': True, 'reject_reason': None, 'expert': None, 'auth': None,
+                'photo_quality': 0.88,
             }
             self.items.append(item)
             self.by_id[idx] = item

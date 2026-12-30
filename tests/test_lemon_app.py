@@ -158,10 +158,28 @@ def test_sold_items_hidden_from_explore_and_scrape_plan_builds(tmp_path):
     feed = app.feed.query_feed(price_mode='bands')
     assert all(it['listing_key'] != 'demo:1' for it in feed['items'])
     assert feed['sold_hidden'] == 1
+    # Invariant: training archive items must never leak into default live Explore.
+    assert all(not it['listing_key'].startswith('demo:train') for it in feed['items'])
+    arch = app.feed.query_feed(price_mode='bands', cohort='archive')
+    assert any(it['listing_key'] == 'demo:train1' for it in arch['items'])
 
     plan = build_scrape_plan(discovered_brands=['Margaret Howell'])
     assert any(q['lane'] == 'lens_discovered' and q['brand'] == 'Margaret Howell' for q in plan)
     assert all(q['sort'] == 'newest' for q in plan)
+
+
+def test_oof_decision_scores_are_out_of_sample():
+    import numpy as np
+    from lemon_app.catalog import oof_decision_scores
+
+    rng = np.random.default_rng(7)
+    X = rng.normal(size=(40, 16))
+    y = np.array([1] * 20 + [0] * 20)
+    # Random labels with OOF scoring must not achieve overfit perfect separation.
+    scores = oof_decision_scores(X, y, n_splits=5)
+    assert scores.shape == (40,)
+    assert np.isfinite(scores).all()
+    assert not ((scores[:20].min() > scores[20:].max()))
 
 
 def test_blind_queue_team_draft_interleaving_unbiased(tmp_path):

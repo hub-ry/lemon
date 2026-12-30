@@ -175,6 +175,9 @@ class FeedEngine:
             # Keep secondhand pants opt-in via category chip or search (5.1% blind like rate vs 21.6% outerwear).
             if hide_pants_default and not eff_category and not q and not board and not gems_only and seed_vec is None and it['category'] == 'pants':
                 continue
+            # Never mix already-voted training archive items into default live Explore.
+            if it.get('is_training_item') and cohort != 'archive' and not board and seed_vec is None:
+                continue
             if cohort == 'fresh' and not it.get('is_fresh'):
                 continue
             if cohort == 'archive' and it.get('is_fresh'):
