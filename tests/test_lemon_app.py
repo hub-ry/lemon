@@ -243,6 +243,66 @@ def test_blind_queue_team_draft_interleaving_unbiased(tmp_path):
     assert votes['fair:0']['elapsed_ms'] == 1420
 
 
+def test_post_rejects_cross_origin_dns_rebinding_and_non_json(tmp_path):
+    """Block cross-site browser POSTs (CSRF), no-cors text/plain POSTs, and DNS rebinding."""
+    import urllib.error
+
+    server, _ = create_server(port=0, demo=True, db_path=tmp_path / 'sec.sqlite', demo_dir=tmp_path / 'imgs')
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    url = f'http://127.0.0.1:{port}/api/peak_outfits'
+    payload = json.dumps({'max_outfits': 2, 'render': False}).encode()
+    try:
+        # 1. Cross-origin website POST must be rejected with 403.
+        req_evil_origin = urllib.request.Request(
+            url, data=payload,
+            headers={'Content-Type': 'application/json', 'Origin': 'https://evil.example'},
+            method='POST',
+        )
+        try:
+            urllib.request.urlopen(req_evil_origin, timeout=5)
+            raise AssertionError('Expected 403 for cross-origin POST')
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+
+        # 2. Browser no-cors text/plain POST (no CORS preflight) must be rejected with 415.
+        req_text_plain = urllib.request.Request(
+            url, data=payload,
+            headers={'Content-Type': 'text/plain'},
+            method='POST',
+        )
+        try:
+            urllib.request.urlopen(req_text_plain, timeout=5)
+            raise AssertionError('Expected 415 for non-JSON POST')
+        except urllib.error.HTTPError as e:
+            assert e.code == 415
+
+        # 3. DNS rebinding Host header must be rejected with 403.
+        req_rebind = urllib.request.Request(
+            url, data=payload,
+            headers={'Content-Type': 'application/json', 'Host': f'evil.example:{port}'},
+            method='POST',
+        )
+        try:
+            urllib.request.urlopen(req_rebind, timeout=5)
+            raise AssertionError('Expected 403 for non-localhost Host header')
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+
+        # 4. Legitimate same-origin JSON POST still succeeds.
+        req_ok = urllib.request.Request(
+            url, data=payload,
+            headers={'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{port}'},
+            method='POST',
+        )
+        res = json.loads(urllib.request.urlopen(req_ok, timeout=5).read())
+        assert res['ok'] is True
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_lemon_app_import_isolation():
     """Enforce module boundary: lemon_app must never import heavy ML or legacy swipe_deck at top level."""
     import ast

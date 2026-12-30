@@ -169,7 +169,27 @@ def make_handler(app: LemonApp):
                 return self._send_file(LENS_CROP_DIR / Path(path).name)
             self.send_error(HTTPStatus.NOT_FOUND)
 
+        def _check_post_security(self):
+            """Block cross-origin browser POSTs, no-cors text/plain triggers, and DNS rebinding."""
+            port = self.server.server_port
+            allowed_hosts = {f'127.0.0.1:{port}', f'localhost:{port}', '127.0.0.1', 'localhost'}
+            host = (self.headers.get('Host') or '').strip().lower()
+            if host not in allowed_hosts:
+                self._json({'ok': False, 'error': 'Forbidden host'}, HTTPStatus.FORBIDDEN)
+                return False
+            origin = (self.headers.get('Origin') or '').strip().lower()
+            if origin and origin not in {f'http://127.0.0.1:{port}', f'http://localhost:{port}'}:
+                self._json({'ok': False, 'error': 'Forbidden origin'}, HTTPStatus.FORBIDDEN)
+                return False
+            ctype = (self.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
+            if ctype != 'application/json':
+                self._json({'ok': False, 'error': 'Content-Type must be application/json'}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                return False
+            return True
+
         def do_POST(self):
+            if not self._check_post_security():
+                return
             path = urlparse(self.path).path
             body = self._read_body()
             if path == '/api/prospect':
