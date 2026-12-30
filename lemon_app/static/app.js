@@ -48,6 +48,9 @@ function pinCardHtml(it) {
   const dealHtml = it.deal && (it.deal.badge === 'STEAL' || it.deal.badge === 'GOOD')
     ? `<span class="deal-tag" title="Median $${it.deal.median} (${it.deal.count} comps)">${it.deal.pct_diff}%</span>`
     : '';
+  const quipHtml = it.quip
+    ? `<div class="pin-quip ${esc(it.quip.tone || 'info')}" title="${esc(it.quip.text)}">${esc(it.quip.text)}</div>`
+    : '';
   return `
     <div class="pin ${it.prospected ? 'is-prospected' : ''}" data-id="${it.id}" data-key="${esc(it.listing_key)}">
       <div class="pin-frame" onclick="openSnapshot(${it.id}, '${esc(it.listing_key)}')">
@@ -70,6 +73,7 @@ function pinCardHtml(it) {
       <div class="pin-foot">
         <div class="pin-caption" title="${esc(it.title)}"><strong>${esc(it.brand || it.source)}</strong> · ${esc(it.size || it.category)}</div>
       </div>
+      ${quipHtml}
     </div>`;
 }
 
@@ -291,7 +295,7 @@ async function renderMannequinNow(backend = '') {
   const turnBtn = document.getElementById('turnaroundBtn');
   const badge = document.getElementById('mannequinBadge');
   btn.disabled = proBtn.disabled = turnBtn.disabled = true;
-  const label = backend === 'nb_pro' ? 'NB Pro' : backend === 'bfl_2x2' ? '2x2 Angles' : 'FLUX.2 Pro';
+  const label = backend === 'nb_pro' ? 'NB Pro' : backend === 'bfl_2x2' ? '2x2 Angles' : 'FLUX.2 Klein 4B';
   stage.innerHTML = `<div class="shimmer"><div class="spinner"></div>Rendering ${label}...</div>`;
   const shoes = document.getElementById('modalShoeSel').value;
   const res = await api('/api/mannequin', {
@@ -663,6 +667,29 @@ document.querySelectorAll('.subbar .chip').forEach(btn => {
 
 document.getElementById('snapModal').addEventListener('click', e => {
   if (e.target === e.currentTarget) e.currentTarget.close();
+});
+
+/* Toggleable Lemon Assistant (search + quiet inline card quips, zero cursor-chasing) */
+const lemonForm = document.getElementById('prefaceForm');
+const lemonToggleBtn = document.getElementById('lemonToggleBtn');
+let LEMON_ON = true;
+
+function setLemonEnabled(on) {
+  LEMON_ON = on;
+  lemonToggleBtn.classList.toggle('active', on);
+  lemonForm.classList.toggle('hidden', !on);
+  document.body.classList.toggle('lemon-off', !on);
+}
+
+lemonToggleBtn.addEventListener('click', () => setLemonEnabled(!LEMON_ON));
+
+document.addEventListener('keydown', e => {
+  if (!LEMON_ON) return;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target || {}).tagName)) return;
+  if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
+    e.preventDefault();
+    document.getElementById('prefaceInput').focus();
+  }
 });
 
 loadFeed();

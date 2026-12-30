@@ -8,6 +8,7 @@ from sklearn.preprocessing import normalize
 
 from discovery_ops import (
     CATEGORY_PRICE_CAPS,
+    build_big_brother_quip,
     combine_rank_score,
     discover_brands_for_scores,
     diversify_feed,
@@ -237,6 +238,7 @@ class FeedEngine:
                 'board': p_info['board'] if p_info else default_thread_name,
                 'taste_score': it['taste_score'],
                 'photo_quality': pq,
+                'quip': build_big_brother_quip(it),
                 'expert_verdict': it['expert']['verdict'] if it['expert'] else None,
             }))
 
@@ -319,6 +321,7 @@ class FeedEngine:
                 'url': it['url'], 'photo': it['photo'],
                 'prospected': p_info is not None,
                 'board': p_info['board'] if p_info else 'Saved',
+                'quip': build_big_brother_quip(it),
                 'similarity': round(sim, 3),
             }))
 

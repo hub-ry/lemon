@@ -120,3 +120,22 @@ def test_visual_mmr_splits_near_duplicate_backdrops():
     assert [it['id'] for it in top] == [0, 2, 1]
 
 
+def test_big_brother_quip_prioritizes_fit_then_price():
+    fit_bad = ops.build_big_brother_quip({
+        'reject_reason': 'short_inseam', 'size': '34x30',
+        'deal': {'badge': 'STEAL', 'pct_diff': -50, 'median': 80.0},
+    })
+    assert fit_bad['tone'] == 'warn' and 'inseam' in fit_bad['text'].lower()
+
+    over = ops.build_big_brother_quip({
+        'brand': 'Barbour', 'deal': {'badge': 'HIGH', 'pct_diff': 40, 'median': 100.0},
+    })
+    assert over['tone'] == 'warn' and 'overpriced' in over['text'].lower()
+
+    steal = ops.build_big_brother_quip({
+        'brand': 'Pendleton', 'deal': {'badge': 'STEAL', 'pct_diff': -45, 'median': 60.0},
+    })
+    assert steal['tone'] == 'buy' and 'steal' in steal['text'].lower()
+
+
+

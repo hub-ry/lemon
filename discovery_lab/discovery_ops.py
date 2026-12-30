@@ -527,4 +527,40 @@ def score_photo_quality(image_path):
     return round(max(0.0, min(1.0, score)), 3)
 
 
+def build_big_brother_quip(item):
+    """Return a concise prioritized hover quip (fit blocker > cached critic > price vs. comps > photo)."""
+    rej = item.get('reject_reason')
+    if rej:
+        sz = item.get('size') or '?'
+        msgs = {
+            'short_inseam': f'Pass - inseam too short for 6\'3" ({sz}).',
+            'wrong_waist': f'Pass - waist {sz} outside 33-36 range.',
+            'wrong_size': f'Pass - listed {sz}, won\'t fit L Tall / XL.',
+            'womens': 'Pass - women\'s cut, skip.',
+            'junk_brand': f"Skip - {item.get('brand') or 'mall'} house brand.",
+        }
+        return {'tone': 'warn', 'text': msgs.get(rej, f'Heads up - {rej.replace("_", " ")}.')}
+
+    exp = item.get('expert')
+    if exp and exp.get('one_liner'):
+        v = exp.get('verdict') or 'MAYBE'
+        tone = 'buy' if v == 'BUY' else ('warn' if v == 'PASS' else 'info')
+        return {'tone': tone, 'text': f'{v}: {exp["one_liner"][:92]}'}
+
+    deal = item.get('deal')
+    if deal:
+        brand = item.get('brand') or 'brand'
+        if deal['badge'] == 'HIGH':
+            return {'tone': 'warn', 'text': f"Overpriced - +{deal['pct_diff']}% over {brand} median (~${int(round(deal['median']))})."}
+        if deal['badge'] == 'STEAL':
+            return {'tone': 'buy', 'text': f"Steal - {abs(deal['pct_diff'])}% under {brand} median (~${int(round(deal['median']))})."}
+
+    pq = item.get('photo_quality')
+    if pq is not None and pq < 0.68:
+        return {'tone': 'info', 'text': 'Rough photo, promising piece - check details closely.'}
+
+    return None
+
+
+
 

@@ -99,7 +99,7 @@ class VisionProviders:
         paired = [self.catalog.closet_by_id[cid] for cid in pair_ids if cid in self.catalog.closet_by_id]
         outfit_recipes = suggest_outfit_recipes(it, self.catalog.closet_by_id)
         pro_key = self.mannequin_cache_key(lk, pair_ids, backend='nb_pro')
-        fast_backend = 'flux_2_bfl_pro' if self.bfl_key else 'gemini_31_lite'
+        fast_backend = 'flux_2_bfl_4b' if self.bfl_key else 'gemini_31_lite'
         fast_key = self.mannequin_cache_key(lk, pair_ids, backend=fast_backend)
         if (self.mannequin_cache / f'{pro_key}.png').is_file():
             m_url, m_backend = f'/photo/mannequin/{pro_key}.png', 'nb_pro'
@@ -236,7 +236,7 @@ class VisionProviders:
             if it is None:
                 backend = 'nb_pro'
             elif self.bfl_key:
-                backend = 'bfl_pro'
+                backend = 'bfl_4b'
             else:
                 backend = 'gemini_31_lite'
 

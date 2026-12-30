@@ -29,11 +29,8 @@
     <a class="nav-btn muted" href="/architecture">Arch ↗</a>
   </nav>
 
-  <form class="preface-form" id="prefaceForm">
-    <input type="search" id="prefaceInput" placeholder="Search or nudge (e.g. wide dark wool pants under $120 no denim)">
-    <input type="file" id="lensFileInput" accept="image/*" class="hidden">
-    <button type="button" class="lens-upload-btn" id="lensUploadBtn" title="Reverse image search + brand discovery">📷 Lens</button>
-    <select id="maxPriceSel" title="Price cap">
+  <div class="topbar-right">
+    <select id="maxPriceSel" title="Price cap" class="sub-select">
       <option value="bands" selected>Smart bands</option>
       <option value="">Any $</option>
       <option value="40">&le; $40</option>
@@ -41,8 +38,13 @@
       <option value="150">&le; $150</option>
       <option value="250">&le; $250</option>
     </select>
-    <button type="submit" class="preface-go">Go</button>
-  </form>
+    <button type="button" class="lemon-toggle active" id="lemonToggleBtn" title="Toggle Lemon assistant & search">🍋 Lemon</button>
+    <form class="lemon-inline-search" id="prefaceForm">
+      <input type="search" id="prefaceInput" placeholder="Ask Lemon (/)..." autocomplete="off">
+      <button type="button" class="lens-upload-btn" id="lensUploadBtn" title="Reverse image search">📷</button>
+    </form>
+    <input type="file" id="lensFileInput" accept="image/*" class="hidden">
+  </div>
 </header>
 
 <div class="lens-strip hidden" id="lensStrip"></div>
