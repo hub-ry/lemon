@@ -398,7 +398,7 @@
 
 <div class="subbar" id="subbar">
   <button class="chip active" data-preset="all">All In-Size</button>
-  <button class="chip" data-preset="pants">34x34 Pants</button>
+  <button class="chip" data-preset="pants">Pants</button>
   <button class="chip" data-preset="outerwear">Outerwear &amp; Sherpa</button>
   <button class="chip" data-preset="knits">Knits &amp; Hoodies</button>
   <button class="chip" data-preset="tops">Button-Downs &amp; Tees</button>
@@ -411,7 +411,7 @@
   </select>
   <label class="fit-toggle">
     <input type="checkbox" id="strictFit" checked>
-    6'3" / 34x34 / L-XL filter
+    In-size filter
   </label>
   <span class="feed-meta" id="feedMeta"></span>
 </div>
@@ -454,7 +454,7 @@
   <div class="modal-grid">
     <div class="mannequin-pane">
       <div class="mannequin-stage" id="mannequinStage">
-        <div class="shimmer"><div class="spinner"></div>Dressing your 6'3" mannequin with your closet...</div>
+        <div class="shimmer"><div class="spinner"></div>Dressing the studio mannequin with your closet...</div>
       </div>
       <div class="restyle-bar">
         <div class="restyle-label">Pair with pieces from your real closet</div>
@@ -472,13 +472,13 @@
     </div>
 
     <div class="detail-pane" id="detailPane">
-      <div class="shimmer"><div class="spinner"></div>Asking Joonah...</div>
+      <div class="shimmer"><div class="spinner"></div>Running 4-pillar critic...</div>
     </div>
   </div>
 </dialog>
 
 <script>
-const BASE_BOARDS = ['Outfits', '34x34 Pants', 'Outerwear', 'Knits & Tops', 'Accessories'];
+const BASE_BOARDS = ['Outfits', 'Pants', 'Outerwear', 'Knits & Tops', 'Accessories'];
 const EMOJI_PRESETS = ['🌲', '🕯️', '📼', '🧶', '🥾', '🥃', '🧥', '🖤', '🌿', '🎧', '🌧️', '⚡'];
 let THREADS = [];
 let ACTIVE_THREAD = 'all';
@@ -677,7 +677,7 @@ async function openSnapshot(id) {
   const stage = document.getElementById('mannequinStage');
   const detail = document.getElementById('detailPane');
   stage.innerHTML = '<div class="shimmer"><div class="spinner"></div>Dressing your 6\'3" mannequin with your closet...</div>';
-  detail.innerHTML = '<div class="shimmer"><div class="spinner"></div>Running Joonah 4-pillar snapshot...</div>';
+  detail.innerHTML = '<div class="shimmer"><div class="spinner"></div>Running 4-pillar snapshot...</div>';
   modal.showModal();
 
   const snap = await api('/api/snapshot/' + id);
@@ -762,10 +762,10 @@ function renderModalDetails(snap) {
       <div class="pillars">
         <div><strong>1. Brand &amp; Vibe</strong>${esc(v.brand_read)}</div>
         <div><strong>2. Price &amp; Quality</strong>${esc(v.price_note)}</div>
-        <div><strong>3. 6'3" Fit &amp; Fabric</strong>${esc(v.fit_note)}</div>
+        <div><strong>3. Fit &amp; Fabric</strong>${esc(v.fit_note)}</div>
         <div><strong>4. Archetype &amp; Closet</strong>${esc(v.archetype_note)}</div>
       </div>
-      <div class="caveat">Note: AI mannequin shows silhouette, color, and styling vibe only - always trust listed measurements for 6'3" / 34x34 fit.</div>
+      <div class="caveat">Note: AI mannequin shows silhouette, color, and styling vibe only - always verify actual measurements before buying.</div>
     </div>
 
     <div>
@@ -822,7 +822,7 @@ async function loadCloset() {
 
     <div class="section-box">
       <h2>My Real Closet (${data.closet.length} pieces) &amp; Outfit Visualizer</h2>
-      <p style="color:var(--muted);margin:0 0 10px">Click pieces below to select an outfit, then render it full-body on your 6'3" AI mannequin (no cutouts).</p>
+      <p style="color:var(--muted);margin:0 0 10px">Click pieces below to select an outfit, then render it full-body on the studio mannequin (no cutouts).</p>
       <div class="studio-grid">
         <div>
           <div class="studio-preview" id="studioPreview">
@@ -979,7 +979,7 @@ function renderBlindCard() {
             <button class="restyle-btn" style="background:var(--buy-ink);border-color:var(--buy-ink);padding:8px 18px" onclick="voteBlind(1, false)">Like (L)</button>
             <button class="prospect-btn" style="padding:8px 18px" onclick="voteBlind(1, true)">Like + Prospect (S)</button>
             <button class="c-chip" style="padding:8px 18px" onclick="voteBlind(-1, false)">Pass (P)</button>
-            <button class="c-chip" style="padding:8px 14px" onclick="openSnapshot(${it.id})">6'3" Mannequin (M)</button>
+            <button class="c-chip" style="padding:8px 14px" onclick="openSnapshot(${it.id})">Studio Mannequin (M)</button>
           </div>
           ${it.url ? `<div style="margin-top:4px"><a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open original ${esc(it.source)} listing ↗</a></div>` : ''}
           <div style="border-top:1px solid var(--rule);padding-top:12px;margin-top:16px">

@@ -271,8 +271,8 @@
       </g>
       <g class="node built" data-id="bible" transform="translate(230, 64)">
         <rect width="136" height="44"/>
-        <text x="68" y="20">Taste &amp; Fit</text>
-        <text x="68" y="35">Bible (4 pillars)</text>
+        <text x="68" y="20">Local Style</text>
+        <text x="68" y="35">Rules (4 pillars)</text>
       </g>
       <g class="node built" data-id="votes" transform="translate(402, 64)">
         <rect width="136" height="44"/>
@@ -288,7 +288,7 @@
       <g class="node built" data-id="stage0" transform="translate(347, 330)">
         <rect width="190" height="44"/>
         <text x="95" y="20">Stage-0 deterministic filter</text>
-        <text x="95" y="35">(6'3", 34x34, L-XL, budget)</text>
+        <text x="95" y="35">(size, gender, brand, budget)</text>
       </g>
       <g class="node built" data-id="auth" transform="translate(347, 392)">
         <rect width="190" height="38"/>
@@ -310,7 +310,7 @@
 
       <g class="node built" data-id="recall" transform="translate(882, 138)">
         <rect width="208" height="48"/>
-        <text x="104" y="21">Personality threads &amp; recall</text>
+        <text x="104" y="21">Style threads &amp; recall</text>
         <text x="104" y="37">(per-thread SigLIP + MODA)</text>
       </g>
       <g class="node todo" data-id="hunter" transform="translate(1126, 138)">
@@ -318,13 +318,13 @@
         <text x="94" y="21">Gap-driven query templates</text>
         <text x="94" y="37">(live thrift search)</text>
       </g>
-      <g class="node built" data-id="joonah" transform="translate(1068, 264)">
+      <g class="node built" data-id="critic" transform="translate(1068, 264)">
         <rect width="204" height="42"/>
         <text x="102" y="25">4-pillar VLM critic</text>
       </g>
       <g class="node built" data-id="mannequin" transform="translate(1072, 350)">
         <rect width="196" height="50"/>
-        <text x="98" y="22">6'3" AI mannequin</text>
+        <text x="98" y="22">AI studio mannequin</text>
         <text x="98" y="38">outfit visualizer</text>
       </g>
       <g class="node todo" data-id="loop360" transform="translate(882, 350)">
@@ -383,18 +383,18 @@
 <script>
 const INFO = {
   prospects: { name: 'Prospects & sessions', status: 'built', path: 'lemon_prospects.sqlite', desc: 'Stores every item you Prospect (grouped by board/thread), hidden items, and explicit per-session preface hunts.' },
-  bible: { name: 'Taste & Fit Bible (4 pillars)', status: 'built', path: 'taste_bible.md', desc: 'Human-editable rules: brand tiers, price comps, 6\'3" 190lb 34x34 fit and fabric constraints, and silhouette anchors.' },
+  bible: { name: 'Local Style Rules (4 pillars)', status: 'built', path: 'local gitignored config', desc: 'Human-editable local rules (gitignored): brand tiers, price comps, personal fit/fabric constraints, and silhouette anchors.' },
   votes: { name: 'Raw votes & sightings DB', status: 'built', path: 'personal_finder.sqlite + sell_tracker.sqlite', desc: '1,602 historical votes (Dec 19 and Dec 23), 1,689 tracked Depop/Vinted listings, and 24 vote-only records (1,713 unique keys).' },
   refs: { name: 'Closet (6) & Inspo (52) SSD', status: 'built', path: '/Volumes/EXTREME/lemon-refs/', desc: '6 real photographed wardrobe pieces and 52 positive silhouette references stored locally for visual grounding.' },
-  stage0: { name: 'Stage-0 deterministic filter', status: 'built', path: 'discovery_lab/expert.py', desc: 'Drops wrong sizes (XS/S/M/3XL, W<33 or W>36, inseam<32), women\'s listings, mall junk brands, and over-budget asks before any vision model runs (527 -> 111).' },
+  stage0: { name: 'Stage-0 deterministic filter', status: 'built', path: 'discovery_lab/expert.py', desc: 'Drops wrong sizes, women\'s listings, mall junk brands, and over-budget asks before any vision model runs (527 -> 111).' },
   auth: { name: 'AI-photo & dropship flagger', status: 'built', path: 'lemon_app/audit_authenticity.py', desc: 'Classifies active listing photos into REAL_SECONDHAND, AI_GENERATED, or STOCK_DROPSHIP and hides flagged items from Explore (3 caught of 80 scanned).' },
   dropped: { name: 'Flagged audit tab', status: 'built', path: 'lemon_app/static/index.html', desc: 'Inspectable quarantine tab for flagged AI-generated and dropship photos so false positives are easy to spot.' },
-  context: { name: 'Session preface assembly', status: 'built', path: 'lemon_app/server.py', desc: 'Combines explicit session preface filters (category, keywords, max price) with the active Personality Thread and live Prospects.' },
+  context: { name: 'Session preface assembly', status: 'built', path: 'lemon_app/server.py', desc: 'Combines explicit session preface filters (category, keywords, max price) with the active Style Thread and live Prospects.' },
   delivery: { name: 'Explore UI API delivery', status: 'built', path: 'lemon_app/server.py', desc: 'Serves the masonry grid, visual-similar pivots, Prospect writes, critic snapshots, and disk-cached mannequin renders.' },
-  recall: { name: 'Personality threads & per-thread recall', status: 'built', path: 'lemon_app/server.py + discovery_lab/', desc: 'Switchable threads (All, Ichabod Crane, Dark Gorp, Indie Film, Quiet Craft, custom), each keeping its own visual centroid over SigLIP/MODA embeddings.' },
-  hunter: { name: 'Gap-driven query templates', status: 'todo', path: 'Next: ebay_hunter.py', desc: 'Deterministic thrift query templates targeting actual wardrobe gaps (34x34 dark pleated non-cotton trousers, sherpa jackets, scarves) once eBay approves the key.' },
-  joonah: { name: '4-pillar VLM critic', status: 'built', path: 'discovery_lab/expert.py', desc: 'Structured Gemini 2.5 Flash critic scoring brand tier, price comps, 6\'3" fit/fabric, and archetype with anti-hallucination rules (4/5 BUY/MAYBE precision on 37 evaluated Dec 23 items).' },
-  mannequin: { name: '6\'3" AI mannequin outfit visualizer', status: 'built', path: 'lemon_app/server.py (gemini-2.5-flash-image)', desc: 'Renders full-body studio looks pairing a clicked listing with photographed closet pieces on a 6\'3" slender mannequin (cached on disk).' },
+  recall: { name: 'Style threads & per-thread recall', status: 'built', path: 'lemon_app/server.py + discovery_lab/', desc: 'Switchable threads (All, Dark, Dark Gorp, Indie, Wholesome, custom), each keeping its own visual centroid over SigLIP/MODA embeddings.' },
+  hunter: { name: 'Gap-driven query templates', status: 'todo', path: 'Next: ebay_hunter.py', desc: 'Deterministic thrift query templates targeting wardrobe gaps once eBay approves the key.' },
+  critic: { name: '4-pillar VLM critic', status: 'built', path: 'discovery_lab/expert.py', desc: 'Structured Gemini 2.5 Flash critic scoring brand tier, price comps, fit/fabric, and vibe with anti-hallucination rules (4/5 BUY/MAYBE precision on 37 evaluated Dec 23 items).' },
+  mannequin: { name: 'AI studio mannequin outfit visualizer', status: 'built', path: 'lemon_app/server.py (gemini-2.5-flash-image)', desc: 'Renders full-body studio looks pairing a clicked listing with photographed closet pieces on a studio mannequin (cached on disk).' },
   loop360: { name: 'Fast 2x2 try-on (FLUX.2 / FASHN VTON)', status: 'todo', path: 'Next: swap render backend', desc: 'Move from Gemini ($0.039, ~8s) to FLUX.2 [klein] 9B ($0.015 single / $0.016 2MP 2x2 sheet, ~0.5-2s) or self-hosted FASHN VTON v1.5 over pre-baked closet mannequins.' },
   ui: { name: 'Lemon Explore UI', status: 'built', path: 'lemon_app/static/index.html', desc: 'Local Pinterest-style masonry UI with Personality Threads, session preface bar, Prospect hover pill, visual-similar search, and Closet Outfit Studio.' },
   updater: { name: 'Running taste & prospect updater', status: 'built', path: 'lemon_app/server.py', desc: 'Updates per-thread ranking centroids on Prospect/dismiss clicks and tracks live wardrobe gaps.' },

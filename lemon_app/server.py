@@ -33,6 +33,7 @@ from policy import fit  # noqa: E402
 STATIC_DIR = Path(__file__).resolve().parent / 'static'
 DB_PATH = ROOT / 'lemon_prospects.sqlite'
 BIBLE_PATH = ROOT / 'taste_bible.md'
+STYLE_CONFIG_PATH = ROOT / 'personal_style.json'
 CLOSET_DIR = Path('/Volumes/EXTREME/lemon-refs/closet')
 INSPO_DIR = Path('/Volumes/EXTREME/lemon-refs/inspo')
 SNAPSHOT_CACHE = OUT / 'snapshots'
@@ -44,83 +45,47 @@ SSL_CTX = ssl.create_default_context(cafile=certifi.where())
 TEXT_MODEL = 'gemini-2.5-flash'
 IMAGE_MODEL = 'gemini-2.5-flash-image'
 
-BOARDS = ['Outfits', '34x34 Pants', 'Outerwear', 'Knits & Tops', 'Accessories']
+BOARDS = ['Outfits', 'Pants', 'Outerwear', 'Knits & Tops', 'Accessories']
 
 DEFAULT_THREADS = [
     {
-        'slug': 'ichabod',
-        'emoji': '🕯️',
-        'name': 'Ichabod Crane',
+        'slug': 'dark',
+        'emoji': '🖤',
+        'name': 'Dark',
         'keywords': 'black charcoal wool coat overcoat trench pleated trousers pinstripe herringbone turtleneck scarf derby loafer knit',
-        'vibe_note': 'Tall, dark, elongated, literary winter drape - black wool coats, wide pleated dark trousers, moody scarves, black leather derbies.',
+        'vibe_note': 'Dark monochrome tailoring and drape - black wool coats, wide pleated dark trousers, moody scarves, black leather derbies.',
     },
     {
         'slug': 'dark-gorp',
         'emoji': '🌲',
         'name': 'Dark Gorp',
         'keywords': 'nylon tech technical anorak shell parka fleece sherpa oakley acg salomon barbour olive moss sage cargo windbreaker',
-        'vibe_note': 'Stealth dark outdoor & technical ease - loose nylon pants, sage/olive anoraks, high-pile sherpa fleeces, matte shells.',
+        'vibe_note': 'Stealth dark outdoor and technical layers - loose nylon pants, sage/olive anoraks, high-pile sherpa fleeces, matte shells.',
     },
     {
-        'slug': 'indie-film',
+        'slug': 'indie',
         'emoji': '📼',
-        'name': 'Indie Film',
+        'name': 'Indie',
         'keywords': 'canvas tan camel brown work jacket carhartt plaid flannel button-down crewneck ringer tee vintage faded parka',
-        'vibe_note': 'Overcast Pacific Northwest protagonist - faded tan/olive canvas jackets over moody plaid collars, boxy washed crewnecks, undersleeves.',
+        'vibe_note': 'Relaxed vintage everyday wear - faded canvas jackets over plaid collars, boxy washed crewnecks, layered tees.',
     },
     {
-        'slug': 'quiet-craft',
+        'slug': 'wholesome',
         'emoji': '🧶',
-        'name': 'Quiet Craft',
-        'keywords': 'kapital needles engineered garments story mfg visvim woolrich pendleton merino mohair bleached dyed patchwork earflap textured',
-        'vibe_note': 'One unexpected tactile or Japanese craft piece thrown into dark foundations - rich weaves, hand-knit textures, oxblood/earth washes.',
+        'name': 'Wholesome',
+        'keywords': 'woolrich pendleton llbean eddie bauer merino knit cardigan henley corduroy flannel shearling earth scarf warm',
+        'vibe_note': 'Warm, approachable heritage textures - heavy wool knits, tactile sherpa, earth tones, and clean classic layers.',
     },
 ]
 
-CLOSET_ITEMS = [
-    {
-        'id': 'duluth_henley',
-        'name': 'Duluth Longtail Olive Henley (L)',
-        'slot': 'top',
-        'file': '01_duluth_olive_henley_L.jpg',
-        'desc': 'muted sage/olive-grey heavy cotton long-sleeve pocket Henley (Relaxed Longtail L)',
-    },
-    {
-        'id': 'tech_black_pants',
-        'name': 'Nike Tech Loose Black Pants',
-        'slot': 'bottom',
-        'file': '02_nike_tech_black_pants.jpg',
-        'desc': 'wide baggy black technical woven pants with articulated knees and taped vertical side zip pockets',
-    },
-    {
-        'id': 'tech_olive_pants',
-        'name': 'Nike Tech Loose Olive Pants',
-        'slot': 'bottom',
-        'file': '03_nike_tech_olive_pants.jpg',
-        'desc': 'wide baggy muted olive-green technical woven pants with articulated knees and taped side zips',
-    },
-    {
-        'id': 'yzy_zipup',
-        'name': 'Yeezy Gap Bleached Zip-Up (XL)',
-        'slot': 'outer',
-        'file': '04_yzy_gap_bleached_zipup_XL.jpg',
-        'desc': 'heavyweight double-layer boxy zip-up hoodie in custom bleached dark charcoal and warm rust/espresso brown',
-    },
-    {
-        'id': 'oakley_fleece',
-        'name': 'Oakley Sage Sherpa 1/4-Zip',
-        'slot': 'mid',
-        'file': '05_oakley_sage_fleece.jpg',
-        'desc': 'moss/sage-green textured high-pile sherpa quarter-zip fleece pullover with hem cinch',
-    },
-    {
-        'id': 'charcoal_snap',
-        'name': 'Charcoal Fleece Snap Pullover (XL)',
-        'slot': 'mid',
-        'file': '06_charcoal_snap_pullover_XL.jpg',
-        'desc': 'dark charcoal heather mock-neck snap-placket pullover with black piping and plush fleece lining',
-    },
-]
+DEFAULT_STYLE_CONFIG = {
+    'mannequin_figure': 'faceless matte off-white mannequin-style male figure',
+    'archetype': 'Dark · Dark Gorp · Indie · Wholesome',
+    'what_it_says': 'Personal style notes are stored locally in personal_style.json (gitignored).',
+    'body_rules': 'Configured locally in personal_style.json and taste_bible.md.',
+    'gaps': [],
+    'closet': [],
+}
 
 CATEGORY_RULES = [
     ('pants', re.compile(r'\b(pants?|trousers?|cargos?|jeans?|denim|slacks|chinos?|joggers?|shorts?)\b', re.I)),
@@ -148,6 +113,10 @@ class LemonState:
         self._init_db()
         self.api_key = load_api_key()
         self.bible = BIBLE_PATH.read_text() if BIBLE_PATH.exists() else ''
+        self.style_cfg = {
+            **DEFAULT_STYLE_CONFIG,
+            **(json.loads(STYLE_CONFIG_PATH.read_text()) if STYLE_CONFIG_PATH.exists() else {}),
+        }
         self._load_catalog()
 
     def _init_db(self):
@@ -233,7 +202,7 @@ class LemonState:
         with threadpool_limits(limits=1):
             base_scores = fit(combo, y).decision_function(combo)
 
-        # Load any already-computed Joonah v2 notes
+        # Load any already-computed 4-pillar critic notes
         expert_map = {}
         for fname in ('expert_40_v2.json', 'expert_40.json'):
             p = OUT / fname
@@ -360,9 +329,9 @@ class LemonState:
                     'path': str(p),
                 })
 
-        # Index closet photos
+        # Index closet photos from local gitignored personal_style.json
         self.closet = []
-        for c in CLOSET_ITEMS:
+        for c in self.style_cfg.get('closet') or []:
             p = CLOSET_DIR / c['file']
             if p.is_file():
                 self.closet.append({**c, 'photo': f'/photo/closet/{c["file"]}', 'path': str(p)})
@@ -662,7 +631,7 @@ class LemonState:
 
     def _default_board(self, category):
         return {
-            'pants': '34x34 Pants',
+            'pants': 'Pants',
             'outerwear': 'Outerwear',
             'knits': 'Knits & Tops',
             'tops': 'Knits & Tops',
@@ -692,7 +661,7 @@ class LemonState:
             verdict = json.loads(cache_file.read_text())
 
         if not verdict:
-            verdict = self._call_joonah(it)
+            verdict = self._call_critic(it)
             if verdict.get('score', -1) >= 0:
                 cache_file.write_text(json.dumps(verdict, indent=2))
                 it['expert'] = verdict
@@ -725,7 +694,7 @@ class LemonState:
             'mannequin_url': f'/photo/mannequin/{m_key}.png' if m_path.is_file() else None,
         }
 
-    def _call_joonah(self, item):
+    def _call_critic(self, item):
         img_b64 = base64.b64encode(Path(item['path']).read_bytes()).decode('ascii')
         b_low = (item.get('brand') or '').strip().lower()
         comp_str = 'no local brand comps'
@@ -783,7 +752,7 @@ class LemonState:
             return {
                 'verdict': 'MAYBE', 'score': -1, 'brand_read': '', 'price_verdict': 'FAIR',
                 'price_note': '', 'fit_note': '', 'archetype_note': '',
-                'one_liner': f'Could not run Joonah check: {type(exc).__name__}',
+                'one_liner': f'Could not run critic check: {type(exc).__name__}',
             }
 
     def _mannequin_key(self, listing_key, closet_ids):
@@ -814,9 +783,10 @@ class LemonState:
             descriptions.append(f"Image {idx} (CLOSET PIECE): {c['desc']}.")
             idx += 1
 
+        figure_desc = self.style_cfg.get('mannequin_figure') or DEFAULT_STYLE_CONFIG['mannequin_figure']
         prompt = (
-            "Generate ONE clean full-body editorial studio fashion lookbook photograph of a tall, slender 6'3\" "
-            "faceless matte off-white mannequin-style male figure standing naturally head-to-toe against a minimal "
+            f"Generate ONE clean full-body editorial studio fashion lookbook photograph of a {figure_desc} "
+            "standing naturally head-to-toe against a minimal "
             "warm light-stone studio backdrop (#ebe9e4). Dress the figure accurately in ALL of the following real garments "
             "(faithful colors, wash, textures, and relaxed/loose proportions - no cutouts, realistic fabric drape and shadows):\n"
             + "\n".join(f"- {d}" for d in descriptions)
@@ -873,18 +843,10 @@ class LemonState:
             'inspo': self.inspo,
             'recent_sessions': recent_sessions,
             'taste_profile': {
-                'archetype': 'Overcast Indie-Film Protagonist / Polished Dark Stoner / Ichabod Crane',
-                'what_it_says': (
-                    'Quiet, tall, effortless, matte textures with zero hypebeast noise. '
-                    'You gravitate toward dark vertical drape (black, charcoal, olive/sage, espresso, oxblood), '
-                    'tactile winter layers (sherpa, heavy wool, washed canvas), and one subtle character piece rather than loud logos.'
-                ),
-                'body_rules': '6\'3" · 190 lbs · 34x34 pants · L Tall / XL tops · No tight/clingy cuts · No cotton bottoms · No Dri-FIT/poly tops',
-                'gaps': [
-                    'Priority #1: 34x34 wide pleated dark wool/drape trousers (~$15-$35) - unlocks your Dream Silhouette',
-                    'Priority #2: Chunky dark shoes (black lug-sole derbies/loafers or dark suede clogs/trail sneakers, ~$35-$55)',
-                    'Priority #3: Structured winter outerwear (olive/tan/oxblood sherpa-lined parka or long black wool coat, ~$30-$55) + $12 dark plaid scarf',
-                ],
+                'archetype': self.style_cfg.get('archetype', DEFAULT_STYLE_CONFIG['archetype']),
+                'what_it_says': self.style_cfg.get('what_it_says', DEFAULT_STYLE_CONFIG['what_it_says']),
+                'body_rules': self.style_cfg.get('body_rules', DEFAULT_STYLE_CONFIG['body_rules']),
+                'gaps': self.style_cfg.get('gaps', []),
                 'signals': {
                     'past_votes': len(self.items),
                     'closet_photos': len(self.closet),

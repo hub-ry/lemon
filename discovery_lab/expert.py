@@ -1,4 +1,4 @@
-"""Joonah / Older-Brother 4-pillar VLM clothing expert with deterministic Stage-0 filtering."""
+"""4-pillar VLM clothing critic with deterministic Stage-0 filtering."""
 import base64
 import concurrent.futures
 import json
@@ -101,17 +101,16 @@ def load_metadata_and_comps():
     return meta, brand_med
 
 
-SYSTEM_PROMPT = """You are Joonah, Ryan's brutally honest older brother who knows clothing deeply.
+SYSTEM_PROMPT = """You are a brutally honest secondhand clothing critic who knows garments deeply.
 You are NOT a hype salesman and NEVER rationalize mediocre clothes. Most secondhand listings are a PASS.
 Obvious wrong sizes and mall junk brands have already been filtered out - focus on real judgment calls.
 
 Strict anti-hallucination rules:
 1. NEVER invent fiber content. If "wool", "merino", "100% cotton", or "nylon" is NOT stated in the title/metadata, say "fabric unstated" - never guess that a random 90s sweater is wool.
 2. Separate REAL heritage/craft brands from department-store house brands (Sears Fieldmaster, St. John's Bay, Croft & Barrow). $15-$20 for a Sears/JCPenney knit is FAIR, not a STEAL.
-3. Enforce Ryan's actual vibe & palette: dark Ichabod Crane / polished dark stoner (black, deep green, charcoal, dark earth). Light oatmeal/beige "grandpa/suburban dad" Fair Isle knits are a PASS even in LT sizing.
-4. Enforce his fabric rules: NO cotton bottoms (chinos/jeans/khakis), NO Dri-FIT/shiny polyester tops.
-5. Only suggest physically realistic layering (never wear a pullover sweater OVER a heavyweight hoodie).
-6. Be selective: BUY (score >= 72) only if you'd genuinely text him to buy it today.
+3. Enforce the user's vibe, palette, fit, and fabric constraints from the provided style profile strictly.
+4. Only suggest physically realistic layering (never wear a pullover sweater OVER a heavyweight hoodie).
+5. Be selective: BUY (score >= 72) only if you'd genuinely recommend buying it today.
 
 Return ONLY valid JSON matching the schema.
 """
@@ -258,7 +257,7 @@ def main(max_price=40.0, top_each=22):
     eval_list('SigLIP (valid <=$40)', sorted(valid_idx, key=lambda i: -s_sig[i]))
     eval_list('MODA (valid <=$40)', sorted(valid_idx, key=lambda i: -s_mod[i]))
     expert_order = sorted(union_idx, key=lambda i: (-cached[test_rows[i]['listing_key']]['score'], -s_sig[i]))
-    eval_list('Joonah v2 (VLM)', expert_order)
+    eval_list('Critic v2 (VLM)', expert_order)
 
     verdicts = {}
     for i in union_idx:
@@ -268,7 +267,7 @@ def main(max_price=40.0, top_each=22):
         verdicts[v][1] += int(truth[i])
     print('\nVerdict calibration (count, actual Dec 23 likes):', verdicts)
 
-    print('\n=== Top 10 Joonah v2 Picks ===')
+    print('\n=== Top 10 Critic v2 Picks ===')
     for pos, i in enumerate(expert_order[:10], 1):
         r = enriched[i]
         res = cached[r['listing_key']]

@@ -7,15 +7,14 @@ Live write-up and archive snapshot: **https://lemon.ryhub.dev**
 ## What is in this repo
 
 - `discovery_lab/` - Chronological offline evaluation (`Dec 19` train -> `Dec 23` test), SigLIP vs. CLIP vs. MiniLM vs. MODA-Fashion-Distilled benchmarks, Stage-0 deterministic fit/budget filter (`expert.py`), and the 4-pillar structured VLM critic.
-- `lemon_app/` - Local Pinterest-style Explore UI (`server.py`, `static/index.html`, `static/architecture.html`) with Personality Threads, session preface filtering, per-card visual similarity, AI-photo/dropship flagging (`audit_authenticity.py`), and 6'3" studio mannequin try-on previews.
+- `lemon_app/` - Local Pinterest-style Explore UI (`server.py`, `static/index.html`, `static/architecture.html`) with Style Threads (`Dark`, `Dark Gorp`, `Indie`, `Wholesome`), session preface filtering, per-card visual similarity, AI-photo/dropship flagging (`audit_authenticity.py`), blind cohort evaluation, and studio mannequin try-on previews.
 - `personal_finder/` - Local feed ingestion, brand catalog, image caching, and profile ranking helpers.
 - `swipe_deck/` - Earlier local swipe-deck and outfit composition app (`run_swipe_deck.py`).
-- `taste_bible.md` - Explicit, human-editable 4-pillar rules (brand tiers, price comps, 6'3" 34x34 fit/fabric rules, and silhouette notes).
-- `tests/` - Unit tests for `personal_finder` and `swipe_deck` (plus `discovery_lab/test_policy.py`).
+- `tests/` - Unit tests for `personal_finder` and `swipe_deck` (plus `discovery_lab/test_policy.py` and `discovery_lab/test_ingest_cohort.py`).
 
 ## Privacy & data boundary
 
-Raw SQLite databases (`personal_finder.sqlite`, `sell_tracker.sqlite`, `lemon_prospects.sqlite`), `.env` keys, cached embeddings (`.cache/`), and personal closet/inspo photos are intentionally kept out of Git.
+Raw SQLite databases (`personal_finder.sqlite`, `sell_tracker.sqlite`, `lemon_prospects.sqlite`), `.env` keys, cached embeddings (`.cache/`), personal style configs (`taste_bible.md`, `personal_style.json`), and personal closet/inspo photos are intentionally kept out of Git.
 
 ## Running tests
 

@@ -12,6 +12,8 @@ logs/
 .env.*
 .cache/
 GEMINI.md
+taste_bible.md
+personal_style.json
 personal_taste_profile.json
 personal_finder/ig_brands_cache/
 swipe_deck/proportion_board/

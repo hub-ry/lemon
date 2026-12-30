@@ -24,7 +24,7 @@ def build_payload():
     moda = normalize(np.load(OUT / 'moda.npz')['x'])
     combo = normalize(np.hstack([siglip, moda]))
 
-    # Load optional Joonah 4-pillar expert evaluations (prefer v2 filtered run)
+    # Load optional 4-pillar critic evaluations (prefer v2 filtered run)
     expert_path = OUT / 'expert_40_v2.json'
     if not expert_path.exists():
         expert_path = OUT / 'expert_40.json'
@@ -220,7 +220,7 @@ HTML = r"""<!doctype html>
   th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; background: var(--surface); }
   tr:last-child td { border-bottom: none; }
 
-  /* Joonah Expert cards */
+  /* Style Critic cards */
   .expert-list { display: grid; gap: 14px; max-width: 1040px; }
   .expert-card { background: var(--card); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; display: grid; grid-template-columns: 210px 1fr; }
   .expert-card .img-box { aspect-ratio: 4/5; height: 100%; }
@@ -248,7 +248,7 @@ HTML = r"""<!doctype html>
   </header>
 
   <div class="tabs" role="tablist">
-    <button class="tab active" data-tab="expert">Joonah Expert (&le; $40)</button>
+    <button class="tab active" data-tab="expert">Style Critic (&le; $40)</button>
     <button class="tab" data-tab="side">Side-by-Side Top Picks</button>
     <button class="tab" data-tab="disagree">Biggest Disagreements</button>
     <button class="tab" data-tab="duel">Blind A-vs-B Duel</button>
@@ -496,7 +496,7 @@ function renderExpert() {
   const blind = document.getElementById('hideLabels').checked;
   const judged = DATA.items.filter(x => x.expert && x.expert.score >= 0).sort((a, b) => b.expert.score - a.expert.score);
   if (!judged.length) {
-    document.getElementById('tab-expert').innerHTML = '<div class="box">No Joonah evaluations cached yet. Run <code>python3 expert.py</code>.</div>';
+    document.getElementById('tab-expert').innerHTML = '<div class="box">No critic evaluations cached yet. Run <code>python3 expert.py</code>.</div>';
     return;
   }
   const buys = judged.filter(x => x.expert.verdict === 'BUY');
@@ -531,7 +531,7 @@ function renderExpert() {
           <div class="pillars">
             <div><strong>1. Brand &amp; Vibe</strong>${e.brand_read}</div>
             <div><strong>2. Price &amp; Quality</strong>${e.price_note}</div>
-            <div><strong>3. 6'3" Fit &amp; Fabric</strong>${e.fit_note}</div>
+            <div><strong>3. Fit &amp; Fabric</strong>${e.fit_note}</div>
             <div><strong>4. Archetype &amp; Closet</strong>${e.archetype_note}</div>
           </div>
         </div>
