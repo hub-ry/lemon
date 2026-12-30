@@ -1,0 +1,85 @@
+"""Ranking invariants checked through the HTTP API on the demo catalog."""
+
+
+def keys(res):
+    return [it['listing_key'] for it in res['items']]
+
+
+def test_dismissed_listing_stays_out_of_feed_and_similar(demo_client):
+    assert 'demo:3' in keys(demo_client.get('/api/feed?max_price=bands'))
+    assert 'demo:3' in keys(demo_client.get('/api/similar/0?max_price=bands'))
+
+    demo_client.post('/api/dismiss', {'listing_key': 'demo:3'})
+
+    assert 'demo:3' not in keys(demo_client.get('/api/feed?max_price=bands'))
+    assert 'demo:3' not in keys(demo_client.get('/api/similar/0?max_price=bands'))
+    assert 'demo:3' not in keys(demo_client.get('/api/feed?max_price=bands&q=charcoal+sweater'))
+
+
+def test_flagged_listing_hidden_everywhere_until_unflagged(demo_client):
+    demo_client.app.catalog.by_key['demo:1']['auth'] = {'label': 'AI_GENERATED', 'confidence': 90}
+
+    assert 'demo:1' not in keys(demo_client.get('/api/feed?max_price=bands'))
+    assert 'demo:1' not in keys(demo_client.get('/api/similar/2?max_price=bands'))
+    assert 'demo:1' not in keys(demo_client.get('/api/blind_queue?cohort=demo'))
+
+    demo_client.post('/api/unflag', {'listing_key': 'demo:1'})
+
+    assert 'demo:1' in keys(demo_client.get('/api/feed?max_price=bands'))
+
+
+def test_flat_price_cap_and_strict_fit(demo_client):
+    capped = demo_client.get('/api/feed?max_price=50&category=pants')
+    assert keys(capped) and all(it['price'] <= 50 for it in capped['items'])
+    assert 'demo:6' not in keys(capped)
+
+    demo_client.app.catalog.by_key['demo:2']['in_size_ok'] = False
+    assert 'demo:2' not in keys(demo_client.get('/api/feed?category=pants&max_price=bands'))
+    assert 'demo:2' in keys(demo_client.get('/api/feed?category=pants&max_price=bands&strict_fit=0'))
+
+
+def test_click_pulls_clicked_look_up_the_feed(demo_client):
+    before = keys(demo_client.get('/api/feed?category=pants&max_price=bands'))
+    assert before[-1] == 'demo:6'
+
+    for _ in range(3):
+        demo_client.post('/api/click', {'listing_key': 'demo:6'})
+
+    after = keys(demo_client.get('/api/feed?category=pants&max_price=bands'))
+    assert after.index('demo:6') < before.index('demo:6')
+
+
+def test_most_recent_click_gets_full_weight(demo_client):
+    demo_client.post('/api/click', {'listing_key': 'demo:1'})
+    demo_client.post('/api/click', {'listing_key': 'demo:8'})
+
+    engine = demo_client.app.feed
+    clicks = engine.store.get_recent_clicks(limit=10)
+    mat, weights, _ = engine._build_session_signals({}, clicks)
+    vectors = demo_client.app.catalog.vectors
+
+    assert weights[0] == 1.0 and weights[1] < 1.0
+    assert (mat[0] == vectors[7]).all()
+
+
+def test_saved_jacket_does_not_reorder_pants(demo_client):
+    before = keys(demo_client.get('/api/feed?category=pants&max_price=bands'))
+    demo_client.post('/api/prospect', {'listing_key': 'demo:1', 'board': 'Dark'})
+    after = keys(demo_client.get('/api/feed?category=pants&max_price=bands'))
+    assert after == before
+
+
+def test_blind_queue_skips_voted_and_continues_presented_idx(demo_client):
+    first = demo_client.get('/api/blind_queue?cohort=demo')
+    voted = [it['listing_key'] for it in first['items'][:2]]
+    for idx, lk in enumerate(voted):
+        demo_client.post('/api/cohort_vote', {
+            'cohort_id': 'demo', 'listing_key': lk, 'label': 0,
+            'arm': 'uniform', 'presented_idx': idx, 'elapsed_ms': 800,
+        })
+
+    second = demo_client.get('/api/blind_queue?cohort=demo')
+    assert second['rated'] == 2
+    assert not set(voted) & set(keys(second))
+    assert second['items'][0]['presented_idx'] == 2
+    assert all(not lk.startswith('demo:train') for lk in keys(second))
