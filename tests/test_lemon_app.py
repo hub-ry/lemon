@@ -203,12 +203,26 @@ def test_blind_queue_team_draft_interleaving_unbiased(tmp_path):
         })
         app.catalog.items.append(it)
 
-    q1 = app.feed.get_blind_queue(cohort_id='fair_test', limit=40)
-    q2 = app.feed.get_blind_queue(cohort_id='fair_test', limit=40)
-    # Deterministic across calls, and first pick in each 4-item round is not always siglip.
+    q_u1 = app.feed.get_blind_queue(cohort_id='fair_test', limit=40)
+    q_u2 = app.feed.get_blind_queue(cohort_id='fair_test', limit=40)
+    assert q_u1['mode'] == 'uniform'
+    assert [it['listing_key'] for it in q_u1['items']] == [it['listing_key'] for it in q_u2['items']]
+    # Uniform presentation must not correlate strongly with model score (prevents rank-fatigue bias).
+    ids_u = [it['id'] for it in q_u1['items']]
+    assert ids_u != list(range(40))
+    assert q_u1['items'][0]['presented_idx'] == 0 and q_u1['items'][-1]['presented_idx'] == 39
+
+    q1 = app.feed.get_blind_queue(cohort_id='fair_test', limit=40, mode='team_draft')
+    q2 = app.feed.get_blind_queue(cohort_id='fair_test', limit=40, mode='team_draft')
     assert [it['listing_key'] for it in q1['items']] == [it['listing_key'] for it in q2['items']]
     round_first_arms = [q1['items'][i]['arm'] for i in range(0, 40, 4)]
     assert len(set(round_first_arms)) >= 3
+
+    # Self-auditing vote metadata persists presented_idx and elapsed_ms cleanly.
+    app.store.save_cohort_vote('fair_test', 'fair:0', 1, arm='uniform', presented_idx=3, elapsed_ms=1420)
+    votes = app.store.get_cohort_votes_map('fair_test')
+    assert votes['fair:0']['presented_idx'] == 3
+    assert votes['fair:0']['elapsed_ms'] == 1420
 
 
 def test_lemon_app_import_isolation():

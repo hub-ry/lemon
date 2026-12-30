@@ -228,6 +228,8 @@ def make_handler(app: LemonApp):
                     body.get('cohort_id', ''), body.get('listing_key', ''),
                     body.get('label', -1), arm=body.get('arm', ''),
                     prospect_board=body.get('prospect_board', ''),
+                    presented_idx=body.get('presented_idx'),
+                    elapsed_ms=body.get('elapsed_ms'),
                 )
                 return self._json({'ok': True})
             if path == '/api/lens':

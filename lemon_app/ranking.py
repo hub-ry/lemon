@@ -370,10 +370,10 @@ class FeedEngine:
             'discovered_brands': discovered,
         }
 
-    def get_blind_queue(self, cohort_id='', max_price=None, limit=60):
-        """Interleave unrated fresh items across siglip / moda / combo / random arms blindly."""
+    def get_blind_queue(self, cohort_id='', max_price=None, limit=60, mode='uniform'):
+        """Serve unrated fresh items blindly. Defaults to uniform-random order to avoid rank-fatigue bias."""
         if not self.catalog.cohorts:
-            return {'cohort_id': '', 'cohorts': [], 'rated': 0, 'remaining': 0, 'items': []}
+            return {'cohort_id': '', 'cohorts': [], 'rated': 0, 'remaining': 0, 'mode': mode, 'items': []}
         cid = cohort_id or self.catalog.cohorts[-1]['cohort_id']
         voted = self.store.get_cohort_votes_map(cid)
         pool = [
@@ -387,43 +387,54 @@ class FeedEngine:
         if not pool:
             pool = [it for it in self.catalog.items if it.get('cohort') == cid and it['listing_key'] not in voted and it['in_size_ok']]
 
-        by_sig = sorted(pool, key=lambda x: -x.get('frozen_siglip', 0.0))
-        by_mod = sorted(pool, key=lambda x: -x.get('frozen_moda', 0.0))
-        by_cmb = sorted(pool, key=lambda x: -x.get('frozen_combo', 0.0))
         seed = int.from_bytes(hashlib.sha256(cid.encode('utf-8')).digest()[:4], 'little')
         rng = np.random.default_rng(seed)
-        rand_pool = list(pool)
+        rand_pool = sorted(pool, key=lambda x: x['listing_key'])
         rng.shuffle(rand_pool)
 
-        # Team Draft Interleaving: shuffle arm draft order every round to avoid first-arm allocation bias.
-        arms = [('siglip', by_sig), ('moda', by_mod), ('combo', by_cmb), ('random', rand_pool)]
-        ptrs = {name: 0 for name, _ in arms}
-        picked, picked_keys = [], set()
-        while len(picked) < min(limit, len(pool)):
-            progressed = False
-            round_arms = list(arms)
-            rng.shuffle(round_arms)
-            for name, arr in round_arms:
-                while ptrs[name] < len(arr) and arr[ptrs[name]]['listing_key'] in picked_keys:
-                    ptrs[name] += 1
-                if ptrs[name] < len(arr):
-                    it = arr[ptrs[name]]
-                    ptrs[name] += 1
-                    picked_keys.add(it['listing_key'])
-                    picked.append({
-                        'id': it['id'], 'listing_key': it['listing_key'], 'cohort_id': cid,
-                        'arm': name, 'source': it['source'], 'title': it['title'],
-                        'brand': it['brand'], 'size': it['size'], 'price': it['price'],
-                        'category': it['category'], 'url': it['url'], 'photo': it['photo'],
-                    })
-                    progressed = True
-                    if len(picked) >= min(limit, len(pool)):
-                        break
-            if not progressed:
-                break
+        picked = []
+        if mode == 'uniform':
+            for idx, it in enumerate(rand_pool[:limit]):
+                picked.append({
+                    'id': it['id'], 'listing_key': it['listing_key'], 'cohort_id': cid,
+                    'arm': 'uniform', 'presented_idx': len(voted) + idx,
+                    'source': it['source'], 'title': it['title'],
+                    'brand': it['brand'], 'size': it['size'], 'price': it['price'],
+                    'category': it['category'], 'url': it['url'], 'photo': it['photo'],
+                })
+        else:
+            by_sig = sorted(pool, key=lambda x: -x.get('frozen_siglip', 0.0))
+            by_mod = sorted(pool, key=lambda x: -x.get('frozen_moda', 0.0))
+            by_cmb = sorted(pool, key=lambda x: -x.get('frozen_combo', 0.0))
+            arms = [('siglip', by_sig), ('moda', by_mod), ('combo', by_cmb), ('random', rand_pool)]
+            ptrs = {name: 0 for name, _ in arms}
+            picked_keys = set()
+            while len(picked) < min(limit, len(pool)):
+                progressed = False
+                round_arms = list(arms)
+                rng.shuffle(round_arms)
+                for name, arr in round_arms:
+                    while ptrs[name] < len(arr) and arr[ptrs[name]]['listing_key'] in picked_keys:
+                        ptrs[name] += 1
+                    if ptrs[name] < len(arr):
+                        it = arr[ptrs[name]]
+                        ptrs[name] += 1
+                        picked_keys.add(it['listing_key'])
+                        picked.append({
+                            'id': it['id'], 'listing_key': it['listing_key'], 'cohort_id': cid,
+                            'arm': name, 'presented_idx': len(voted) + len(picked),
+                            'source': it['source'], 'title': it['title'],
+                            'brand': it['brand'], 'size': it['size'], 'price': it['price'],
+                            'category': it['category'], 'url': it['url'], 'photo': it['photo'],
+                        })
+                        progressed = True
+                        if len(picked) >= min(limit, len(pool)):
+                            break
+                if not progressed:
+                    break
 
         return {
-            'cohort_id': cid, 'cohorts': self.catalog.cohorts,
+            'cohort_id': cid, 'cohorts': self.catalog.cohorts, 'mode': mode,
             'rated': len(voted), 'remaining': len(pool), 'items': picked,
         }
 

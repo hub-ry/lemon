@@ -3,6 +3,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import ssl
@@ -247,6 +248,36 @@ def load_historical_train(strip_bg=True, cache_dir=OUT):
     return siglip_hist, moda_hist, combo_hist, y_hist, seen_keys, seen_digests
 
 
+def atomic_write_cohort(out_dir: Path, rows, siglip_raw, moda_raw, manifest: dict):
+    """Write cohort.npz then manifest.json via temp-file + fsync + os.replace so crashes leave no half-written cohort."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    npz_tmp = out_dir / '.cohort.npz.tmp'
+    man_tmp = out_dir / '.manifest.json.tmp'
+    try:
+        with open(npz_tmp, 'wb') as f:
+            np.savez_compressed(
+                f,
+                rows=json.dumps(rows),
+                siglip=np.asarray(siglip_raw, dtype=np.float32),
+                moda=np.asarray(moda_raw, dtype=np.float32),
+            )
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(npz_tmp, out_dir / 'cohort.npz')
+
+        with open(man_tmp, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(manifest, indent=2))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(man_tmp, out_dir / 'manifest.json')
+    except BaseException:
+        for p in (npz_tmp, man_tmp):
+            if p.exists():
+                p.unlink(missing_ok=True)
+        raise
+
+
 def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=True):
     raw_records = load_raw_records(input_path)
     if not raw_records:
@@ -326,14 +357,6 @@ def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=Tru
         r['frozen_combo'] = round(float(s_combo[i]), 5)
 
     out_dir = COHORTS_DIR / cohort_id
-    out_dir.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(
-        out_dir / 'cohort.npz',
-        rows=json.dumps(rows),
-        siglip=siglip_raw.astype(np.float32),
-        moda=moda_raw.astype(np.float32),
-    )
-
     prices = [r['price'] for r in rows if r['price'] is not None]
     manifest = {
         'cohort_id': cohort_id,
@@ -359,7 +382,7 @@ def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=Tru
         'by_category': dict(Counter(r['category'] or 'unspecified' for r in rows)),
         'skipped': dict(skipped),
     }
-    (out_dir / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    atomic_write_cohort(out_dir, rows, siglip_raw, moda_raw, manifest)
     print(json.dumps(manifest, indent=2))
     return manifest
 

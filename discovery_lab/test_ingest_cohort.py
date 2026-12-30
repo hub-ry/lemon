@@ -99,3 +99,16 @@ def test_resolve_embedding_mode_never_mixes_spaces(tmp_path):
     assert ic.resolve_embedding_mode(strip_bg=True, cache_dir=tmp_path, has_rembg=False) == 'raw'
     assert ic.resolve_embedding_mode(strip_bg=False, cache_dir=tmp_path, has_rembg=True) == 'raw'
 
+
+def test_atomic_write_cohort_leaves_no_partial_files(tmp_path):
+    out_dir = tmp_path / 'cohort_atomic'
+    rows = [{'listing_key': 'grailed:1', 'title': 'Test Coat'}]
+    ic.atomic_write_cohort(
+        out_dir, rows, np.zeros((1, 4), dtype=np.float32), np.ones((1, 4), dtype=np.float32), {'cohort_id': 'c1'},
+    )
+    assert (out_dir / 'cohort.npz').is_file()
+    assert (out_dir / 'manifest.json').is_file()
+    assert not list(out_dir.glob('*.tmp'))
+    loaded = np.load(out_dir / 'cohort.npz')
+    assert json.loads(str(loaded['rows']))[0]['listing_key'] == 'grailed:1'
+

@@ -68,9 +68,17 @@ class ProspectStore:
                     label INTEGER NOT NULL,
                     arm TEXT NOT NULL DEFAULT '',
                     voted_at TEXT NOT NULL,
+                    presented_idx INTEGER,
+                    elapsed_ms INTEGER,
                     PRIMARY KEY (cohort_id, listing_key)
                 )
             """)
+            # Backwards-compatible migration for existing SQLite files created before audit columns.
+            cv_cols = {r[1] for r in db.execute('PRAGMA table_info(cohort_votes)').fetchall()}
+            if 'presented_idx' not in cv_cols:
+                db.execute('ALTER TABLE cohort_votes ADD COLUMN presented_idx INTEGER')
+            if 'elapsed_ms' not in cv_cols:
+                db.execute('ALTER TABLE cohort_votes ADD COLUMN elapsed_ms INTEGER')
             db.execute("""
                 CREATE TABLE IF NOT EXISTS click_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -178,17 +186,23 @@ class ProspectStore:
     def get_cohort_votes_map(self, cohort_id):
         with self._connect() as db:
             rows = db.execute(
-                'SELECT listing_key, label, arm FROM cohort_votes WHERE cohort_id = ?',
+                'SELECT listing_key, label, arm, presented_idx, elapsed_ms FROM cohort_votes WHERE cohort_id = ?',
                 (cohort_id,),
             ).fetchall()
-        return {r[0]: {'label': int(r[1]), 'arm': r[2]} for r in rows}
+        return {
+            r[0]: {'label': int(r[1]), 'arm': r[2], 'presented_idx': r[3], 'elapsed_ms': r[4]}
+            for r in rows
+        }
 
-    def save_cohort_vote(self, cohort_id, listing_key, label, arm='', prospect_board=''):
+    def save_cohort_vote(
+        self, cohort_id, listing_key, label, arm='', prospect_board='', presented_idx=None, elapsed_ms=None,
+    ):
         lbl = 1 if int(label) > 0 else -1
         with self._connect() as db:
             db.execute(
-                'INSERT OR REPLACE INTO cohort_votes(cohort_id, listing_key, label, arm, voted_at) VALUES (?,?,?,?,?)',
-                (cohort_id, listing_key, lbl, arm or '', utc_now()),
+                'INSERT OR REPLACE INTO cohort_votes(cohort_id, listing_key, label, arm, voted_at, presented_idx, elapsed_ms) '
+                'VALUES (?,?,?,?,?,?,?)',
+                (cohort_id, listing_key, lbl, arm or '', utc_now(), presented_idx, elapsed_ms),
             )
         if lbl == 1 and prospect_board:
             self.save_prospect(listing_key, board=prospect_board)
