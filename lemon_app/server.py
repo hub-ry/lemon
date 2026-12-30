@@ -44,8 +44,13 @@ MANNEQUIN_CACHE.mkdir(parents=True, exist_ok=True)
 
 SSL_CTX = ssl.create_default_context(cafile=certifi.where())
 TEXT_MODEL = 'gemini-2.5-flash'
-IMAGE_MODEL = 'gemini-3.1-flash-lite-image'
-BFL_KLEIN_URL = 'https://api.bfl.ai/v1/flux-2-klein-9b'
+IMAGE_MODEL_FAST = 'gemini-3.1-flash-lite-image'
+IMAGE_MODEL_PRO = 'gemini-3-pro-image'
+BFL_ENDPOINTS = {
+    'bfl_4b': 'https://api.bfl.ai/v1/flux-2-klein-4b',
+    'bfl_9b': 'https://api.bfl.ai/v1/flux-2-klein-9b',
+    'bfl_2x2': 'https://api.bfl.ai/v1/flux-2-klein-9b',
+}
 
 PREBAKED_BASES = {
     ('tops', 'tech_black_pants'): 'base_black_pants.png',
@@ -691,9 +696,16 @@ class LemonState:
 
         pair_ids = self.suggest_closet_pairings(it)
         paired = [self.closet_by_id[cid] for cid in pair_ids if cid in self.closet_by_id]
-        # Check if mannequin image already cached for default pair
-        m_key = self._mannequin_key(lk, pair_ids)
-        m_path = MANNEQUIN_CACHE / f'{m_key}.png'
+        # Prefer cached NB Pro render if already upgraded, else cached fast draft
+        pro_key = self._mannequin_key(lk, pair_ids, backend='nb_pro')
+        fast_backend = 'flux_2_bfl_4b' if self.bfl_key else 'gemini_31_lite'
+        fast_key = self._mannequin_key(lk, pair_ids, backend=fast_backend)
+        if (MANNEQUIN_CACHE / f'{pro_key}.png').is_file():
+            m_url, m_backend = f'/photo/mannequin/{pro_key}.png', 'nb_pro'
+        elif (MANNEQUIN_CACHE / f'{fast_key}.png').is_file():
+            m_url, m_backend = f'/photo/mannequin/{fast_key}.png', fast_backend
+        else:
+            m_url, m_backend = None, None
         prospects = self.get_prospects_map()
         p_info = prospects.get(lk)
         return {
@@ -714,7 +726,9 @@ class LemonState:
             'verdict': verdict,
             'paired_closet': paired,
             'all_closet': self.closet,
-            'mannequin_url': f'/photo/mannequin/{m_key}.png' if m_path.is_file() else None,
+            'mannequin_url': m_url,
+            'mannequin_backend': m_backend,
+            'has_bfl': bool(self.bfl_key),
         }
 
     def _call_critic(self, item):
@@ -782,13 +796,13 @@ class LemonState:
         raw = f"v5|{backend}|{listing_key or 'closet_only'}|{'+'.join(sorted(closet_ids))}"
         return hashlib.sha256(raw.encode()).hexdigest()[:18]
 
-    def _call_bfl_klein(self, prompt, img_b64_list, width=768, height=1152):
+    def _call_bfl_klein(self, prompt, img_b64_list, width=768, height=1152, endpoint='https://api.bfl.ai/v1/flux-2-klein-4b'):
         import time as _time
         payload = {'prompt': prompt, 'width': width, 'height': height, 'output_format': 'png'}
         for i, b64 in enumerate(img_b64_list[:4]):
             payload['input_image' if i == 0 else f'input_image_{i + 1}'] = b64
         req = urllib.request.Request(
-            BFL_KLEIN_URL,
+            endpoint,
             data=json.dumps(payload).encode('utf-8'),
             headers={'Content-Type': 'application/json', 'x-key': self.bfl_key},
             method='POST',
@@ -796,8 +810,8 @@ class LemonState:
         with urllib.request.urlopen(req, timeout=30, context=SSL_CTX) as resp:
             job = json.loads(resp.read().decode('utf-8'))
         poll_url = job.get('polling_url') or f"https://api.bfl.ai/v1/get_result?id={job['id']}"
-        for _ in range(60):
-            _time.sleep(0.5)
+        for _ in range(80):
+            _time.sleep(0.25)
             preq = urllib.request.Request(poll_url, headers={'x-key': self.bfl_key})
             with urllib.request.urlopen(preq, timeout=30, context=SSL_CTX) as presp:
                 st = json.loads(presp.read().decode('utf-8'))
@@ -810,21 +824,39 @@ class LemonState:
         raise TimeoutError('BFL polling timed out')
 
     def generate_mannequin(self, item_id=None, closet_ids=None, shoe_style='black leather lug-sole derbies', backend=''):
+        import time as _time
+        t0 = _time.perf_counter()
         closet_ids = [cid for cid in (closet_ids or []) if cid in self.closet_by_id]
         it = self.by_id.get(item_id) if item_id is not None else None
         if not closet_ids and it is not None:
             closet_ids = self.suggest_closet_pairings(it)
-        use_bfl = (backend == 'bfl' or (not backend and False)) and bool(self.bfl_key)
-        active_backend = 'bfl_klein_9b' if use_bfl else 'gemini_31_lite'
+
+        # Tiered routing: Closet/purchases default to NB Pro; fast live Explore defaults to FLUX.2 klein 4B
+        if not backend:
+            if it is None:
+                backend = 'nb_pro'
+            elif self.bfl_key:
+                backend = 'bfl_4b'
+            else:
+                backend = 'gemini_31_lite'
+
+        use_bfl = backend in BFL_ENDPOINTS and bool(self.bfl_key)
+        if use_bfl:
+            active_backend = f'flux_2_{backend}'
+        elif backend == 'nb_pro':
+            active_backend = 'nb_pro'
+        else:
+            active_backend = 'gemini_31_lite'
+
         lk = it['listing_key'] if it else 'studio_closet'
         m_key = self._mannequin_key(lk, closet_ids, backend=active_backend)
         out_path = MANNEQUIN_CACHE / f'{m_key}.png'
         if out_path.is_file():
-            return {'ok': True, 'mannequin_url': f'/photo/mannequin/{m_key}.png', 'cached': True, 'closet_ids': closet_ids, 'backend': active_backend}
+            return {'ok': True, 'mannequin_url': f'/photo/mannequin/{m_key}.png', 'cached': True, 'closet_ids': closet_ids, 'backend': active_backend, 'seconds': 0.0}
 
         # Prefer single-garment edit on a pre-baked 2:3 closet base mannequin (eliminates cross-garment bleed)
         base_path = None
-        if it is not None and len(closet_ids) == 1:
+        if it is not None and len(closet_ids) == 1 and backend != 'bfl_2x2':
             base_name = PREBAKED_BASES.get((it.get('category'), closet_ids[0]))
             if base_name and (BASES_DIR / base_name).is_file():
                 base_path = BASES_DIR / base_name
@@ -870,21 +902,32 @@ class LemonState:
                 idx += 1
 
             figure_desc = self.style_cfg.get('mannequin_figure') or DEFAULT_STYLE_CONFIG['mannequin_figure']
-            prompt = (
-                f"Generate ONE vertical 2:3 portrait full-body editorial studio fashion lookbook photograph of a {figure_desc} "
-                "standing naturally head-to-toe against a minimal warm light-stone studio backdrop (#ebe9e4). "
-                "Dress the figure accurately in ALL of the following real garments (no cutouts, realistic fabric drape and shadows):\n"
-                + "\n".join(f"- {d}" for d in descriptions)
-                + f"\n- Footwear: clean {shoe_style}."
-                + "\nEach reference image controls ONLY its own garment slot - keep each piece's exact color, pattern, and seam construction independent. "
-                + "If an outer jacket or zip hoodie is open with no base tee specified, layer a plain heavyweight white tee underneath. "
-                + "Keep trousers relaxed and loose with clean break over the shoes. Full body head-to-shoes, zero text or watermarks."
-            )
+            if backend == 'bfl_2x2':
+                prompt = (
+                    f"Generate ONE clean 2x2 four-angle studio turnaround sheet (top-left front view, top-right three-quarter view, bottom-left side profile, bottom-right back view) of a {figure_desc} "
+                    "standing head-to-toe against a minimal warm light-stone studio backdrop (#ebe9e4). Dress the figure consistently across all 4 angles in:\n"
+                    + "\n".join(f"- {d}" for d in descriptions)
+                    + f"\n- Footwear: clean {shoe_style}."
+                    + "\nKeep garments faithful and consistent across all 4 panels, clean catalog lighting, zero text or watermarks."
+                )
+            else:
+                prompt = (
+                    f"Generate ONE vertical 2:3 portrait full-body editorial studio fashion lookbook photograph of a {figure_desc} "
+                    "standing naturally head-to-toe against a minimal warm light-stone studio backdrop (#ebe9e4). "
+                    "Dress the figure accurately in ALL of the following real garments (no cutouts, realistic fabric drape and shadows):\n"
+                    + "\n".join(f"- {d}" for d in descriptions)
+                    + f"\n- Footwear: clean {shoe_style}."
+                    + "\nEach reference image controls ONLY its own garment slot - keep each piece's exact color, pattern, and seam construction independent. "
+                    + "If an outer jacket or zip hoodie is open with no base tee specified, layer a plain heavyweight white tee underneath. "
+                    + "Keep trousers relaxed and loose with clean break over the shoes. Full body head-to-shoes, zero text or watermarks."
+                )
 
         try:
             if use_bfl:
-                raw_img = self._call_bfl_klein(prompt, bfl_imgs, width=768, height=1152)
+                w, h = (1408, 1408) if backend == 'bfl_2x2' else (768, 1152)
+                raw_img = self._call_bfl_klein(prompt, bfl_imgs, width=w, height=h, endpoint=BFL_ENDPOINTS[backend])
             else:
+                gemini_model = IMAGE_MODEL_PRO if active_backend == 'nb_pro' else IMAGE_MODEL_FAST
                 parts.append({'text': prompt})
                 payload = {
                     'contents': [{'role': 'user', 'parts': parts}],
@@ -893,9 +936,9 @@ class LemonState:
                         'imageConfig': {'aspectRatio': '2:3'},
                     },
                 }
-                url = f'https://generativelanguage.googleapis.com/v1beta/models/{IMAGE_MODEL}:generateContent?key={self.api_key}'
+                url = f'https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={self.api_key}'
                 req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), headers={'Content-Type': 'application/json'}, method='POST')
-                with urllib.request.urlopen(req, timeout=75, context=SSL_CTX) as resp:
+                with urllib.request.urlopen(req, timeout=90, context=SSL_CTX) as resp:
                     body = json.loads(resp.read().decode('utf-8'))
                 img_part = next((p for p in body['candidates'][0]['content']['parts'] if 'inlineData' in p), None)
                 if not img_part:
@@ -909,6 +952,7 @@ class LemonState:
                 'closet_ids': closet_ids,
                 'backend': active_backend,
                 'prebaked': base_path is not None,
+                'seconds': round(_time.perf_counter() - t0, 2),
             }
         except Exception as exc:
             return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}

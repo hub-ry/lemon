@@ -13,7 +13,7 @@ OUT_DIR.mkdir(parents=True, exist_ok=True)
 CLOSET_DIR = Path('/Volumes/EXTREME/lemon-refs/closet')
 STYLE_CFG = ROOT / 'personal_style.json'
 SSL_CTX = ssl.create_default_context(cafile=certifi.where())
-IMAGE_MODEL = 'gemini-2.5-flash-image'
+IMAGE_MODEL = 'gemini-3-pro-image'
 
 
 def load_api_key():
@@ -23,9 +23,9 @@ def load_api_key():
     raise RuntimeError('GEMINI_API_KEY missing')
 
 
-def render_base(name, closet_files, outfit_spec, api_key):
+def render_base(name, closet_files, outfit_spec, api_key, force=False):
     out_path = OUT_DIR / f'{name}.png'
-    if out_path.is_file():
+    if out_path.is_file() and not force:
         print(f'Cached {out_path}')
         return out_path
     cfg = json.loads(STYLE_CFG.read_text()) if STYLE_CFG.exists() else {}
@@ -47,7 +47,10 @@ def render_base(name, closet_files, outfit_spec, api_key):
     parts.append({'text': prompt})
     payload = {
         'contents': [{'role': 'user', 'parts': parts}],
-        'generationConfig': {'responseModalities': ['IMAGE']},
+        'generationConfig': {
+            'responseModalities': ['IMAGE'],
+            'imageConfig': {'aspectRatio': '2:3'},
+        },
     }
     url = f'https://generativelanguage.googleapis.com/v1beta/models/{IMAGE_MODEL}:generateContent?key={api_key}'
     req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), headers={'Content-Type': 'application/json'}, method='POST')

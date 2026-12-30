@@ -466,7 +466,12 @@
             <option value="stealth black technical trail sneakers">Black trail sneakers</option>
             <option value="tan suede desert boots">Tan suede desert boots</option>
           </select>
-          <button class="restyle-btn" id="restyleBtn">Render on Mannequin</button>
+          <button class="restyle-btn" id="restyleBtn">Fast Draft (4B)</button>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap">
+          <button type="button" class="c-chip" id="upgradeProBtn" onclick="renderMannequinNow('nb_pro')">Upgrade to NB Pro</button>
+          <button type="button" class="c-chip" id="turnaroundBtn" onclick="renderMannequinNow('bfl_2x2')">2x2 Angles (BFL)</button>
+          <span id="mannequinBadge" style="margin-left:auto;font:11.5px var(--mono);color:var(--muted)"></span>
         </div>
       </div>
     </div>
@@ -676,8 +681,9 @@ async function openSnapshot(id) {
   const modal = document.getElementById('snapModal');
   const stage = document.getElementById('mannequinStage');
   const detail = document.getElementById('detailPane');
-  stage.innerHTML = '<div class="shimmer"><div class="spinner"></div>Dressing your 6\'3" mannequin with your closet...</div>';
+  stage.innerHTML = '<div class="shimmer"><div class="spinner"></div>Dressing studio mannequin with your closet...</div>';
   detail.innerHTML = '<div class="shimmer"><div class="spinner"></div>Running 4-pillar snapshot...</div>';
+  document.getElementById('mannequinBadge').textContent = '';
   modal.showModal();
 
   const snap = await api('/api/snapshot/' + id);
@@ -688,8 +694,9 @@ async function openSnapshot(id) {
 
   if (snap.mannequin_url) {
     stage.innerHTML = `<img src="${snap.mannequin_url}" alt="AI Mannequin outfit preview">`;
+    document.getElementById('mannequinBadge').textContent = `${snap.mannequin_backend || 'cached'} · cached`;
   } else {
-    renderMannequinNow();
+    renderMannequinNow('');
   }
 }
 
@@ -706,21 +713,26 @@ function toggleModalCloset(cid) {
   if (CURRENT_SNAP) renderModalClosetChips(CURRENT_SNAP.all_closet);
 }
 
-async function renderMannequinNow() {
+async function renderMannequinNow(backend = '') {
   if (!CURRENT_SNAP) return;
   const stage = document.getElementById('mannequinStage');
   const btn = document.getElementById('restyleBtn');
-  btn.disabled = true;
-  stage.innerHTML = '<div class="shimmer"><div class="spinner"></div>Generating full-body 6\'3" mannequin look (takes ~8s, cached after)...</div>';
+  const proBtn = document.getElementById('upgradeProBtn');
+  const turnBtn = document.getElementById('turnaroundBtn');
+  const badge = document.getElementById('mannequinBadge');
+  btn.disabled = proBtn.disabled = turnBtn.disabled = true;
+  const label = backend === 'nb_pro' ? 'NB Pro (~12s, cached forever)' : backend === 'bfl_2x2' ? '2x2 4-angle sheet (~4s)' : 'FLUX.2 4B fast draft (~3-4s)';
+  stage.innerHTML = `<div class="shimmer"><div class="spinner"></div>Rendering ${label}...</div>`;
   const shoes = document.getElementById('modalShoeSel').value;
   const res = await api('/api/mannequin', {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ item_id: CURRENT_SNAP.item.id, closet_ids: MODAL_CLOSET_IDS, shoes }),
+    body: JSON.stringify({ item_id: CURRENT_SNAP.item.id, closet_ids: MODAL_CLOSET_IDS, shoes, backend }),
   });
-  btn.disabled = false;
+  btn.disabled = proBtn.disabled = turnBtn.disabled = false;
   if (res.ok) {
     stage.innerHTML = `<img src="${res.mannequin_url}?t=${Date.now()}" alt="AI Mannequin outfit preview">`;
+    badge.textContent = `${res.backend || 'ok'} · ${res.cached ? 'cached' : (res.seconds + 's')}`;
   } else {
     stage.innerHTML = `<div class="shimmer">Could not render mannequin: ${esc(res.error || 'unknown')}</div>`;
   }
@@ -1054,7 +1066,7 @@ document.addEventListener('keydown', e => {
 /* Wire Controls */
 document.getElementById('cohortSel').addEventListener('change', () => { if (VIEW === 'explore') loadFeed(); });
 document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
-document.getElementById('restyleBtn').addEventListener('click', renderMannequinNow);
+document.getElementById('restyleBtn').addEventListener('click', () => renderMannequinNow(''));
 
 document.getElementById('prefaceForm').addEventListener('submit', async e => {
   e.preventDefault();

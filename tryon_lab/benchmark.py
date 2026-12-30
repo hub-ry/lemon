@@ -84,7 +84,7 @@ def load_optional_env(key_name):
     return ''
 
 
-def run_bfl_klein_swap(case: dict, item_path: Path, base_path: Path, out_path: Path, bfl_key: str, cost: float = 0.015):
+def run_bfl_klein_swap(model_id: str, case: dict, item_path: Path, base_path: Path, out_path: Path, bfl_key: str, cost: float = 0.015):
     if out_path.is_file():
         return {'path': str(out_path), 'seconds': None, 'cached': True, 'cost_usd': cost}
     slot_phrase = 'ONLY the pants/trousers' if case['vton_cat'] == 'bottoms' else 'ONLY the upper-body top/jacket/sweater'
@@ -108,7 +108,7 @@ def run_bfl_klein_swap(case: dict, item_path: Path, base_path: Path, out_path: P
     }
     t0 = time.perf_counter()
     req = urllib.request.Request(
-        'https://api.bfl.ai/v1/flux-2-klein-9b',
+        f'https://api.bfl.ai/v1/{model_id}',
         data=json.dumps(payload).encode('utf-8'),
         headers={'Content-Type': 'application/json', 'x-key': bfl_key},
         method='POST',
@@ -116,8 +116,8 @@ def run_bfl_klein_swap(case: dict, item_path: Path, base_path: Path, out_path: P
     with urllib.request.urlopen(req, timeout=30, context=SSL_CTX) as resp:
         job = json.loads(resp.read().decode('utf-8'))
     poll_url = job.get('polling_url') or f"https://api.bfl.ai/v1/get_result?id={job['id']}"
-    for _ in range(60):
-        time.sleep(0.5)
+    for _ in range(80):
+        time.sleep(0.25)
         preq = urllib.request.Request(poll_url, headers={'x-key': bfl_key})
         with urllib.request.urlopen(preq, timeout=30, context=SSL_CTX) as presp:
             st = json.loads(presp.read().decode('utf-8'))
@@ -355,6 +355,7 @@ def main():
 
     active_models = list(MODELS)
     if bfl_key:
+        active_models.append(('bfl_klein_4b', 'flux-2-klein-4b', 'FLUX.2 [klein] 4B (Draft)', 0.014))
         active_models.append(('bfl_klein_9b', 'flux-2-klein-9b', 'FLUX.2 [klein] 9B (BFL)', 0.015))
 
     results = []
@@ -369,8 +370,8 @@ def main():
         m_res = {}
         for key, model_id, _title, cost in active_models:
             out_p = RENDERS_DIR / f"{case['id']}_{key}_2x3.png"
-            if key == 'bfl_klein_9b':
-                meta = run_bfl_klein_swap(case, item_path, base_path, out_p, bfl_key, cost)
+            if key.startswith('bfl_klein_'):
+                meta = run_bfl_klein_swap(model_id, case, item_path, base_path, out_p, bfl_key, cost)
             else:
                 meta = run_prebaked_swap(model_id, case, item_path, base_path, out_p, api_key, cost)
             sim = moda_crop_similarity(moda_model, moda_dev, item_path, out_p, case['vton_cat'])
