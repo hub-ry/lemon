@@ -310,7 +310,7 @@ class FeedEngine:
 
         candidates = []
         for it in self.catalog.items:
-            if it['id'] == item_id:
+            if it['id'] == item_id or it.get('is_training_item'):
                 continue
             lk = it['listing_key']
             if lk in dismissed or lk in sold_keys:

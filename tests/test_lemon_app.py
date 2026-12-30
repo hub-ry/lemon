@@ -119,6 +119,24 @@ def test_http_server_endpoints_end_to_end(tmp_path):
         sim = json.loads(urllib.request.urlopen(f'{base}/api/similar/0?max_price=bands', timeout=5).read())
         assert sim['seed_id'] == 0 and len(sim['items']) >= 1
         assert all(it['id'] != 0 for it in sim['items'])
+        assert all(not it['listing_key'].startswith('demo:train') for it in sim['items'])
+
+        # End-to-end HTTP blind vote persists presented_idx and elapsed_ms, and app.js sends both.
+        cv_req = urllib.request.Request(
+            f'{base}/api/cohort_vote',
+            data=json.dumps({
+                'cohort_id': 'demo', 'listing_key': 'demo:1', 'label': 1,
+                'arm': 'uniform', 'presented_idx': 7, 'elapsed_ms': 950,
+            }).encode(),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        assert json.loads(urllib.request.urlopen(cv_req, timeout=5).read())['ok'] is True
+        saved_cv = app.store.get_cohort_votes_map('demo')['demo:1']
+        assert saved_cv['presented_idx'] == 7 and saved_cv['elapsed_ms'] == 950
+        with urllib.request.urlopen(f'{base}/static/app.js', timeout=5) as r:
+            js_src = r.read().decode('utf-8')
+            assert 'presented_idx: it.presented_idx' in js_src and 'elapsed_ms' in js_src
 
         click_req = urllib.request.Request(
             f'{base}/api/click',

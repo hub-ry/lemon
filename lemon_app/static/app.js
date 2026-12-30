@@ -575,6 +575,8 @@ async function loadBlindQueue() {
   renderBlindCard();
 }
 
+let BLIND_CARD_SHOWN_AT = 0;
+
 function renderBlindCard() {
   const root = document.getElementById('view-blind');
   if (!BLIND_COHORT) {
@@ -592,6 +594,7 @@ function renderBlindCard() {
       </div>`;
     return;
   }
+  BLIND_CARD_SHOWN_AT = performance.now();
   root.innerHTML = `
     <div class="section-box" style="max-width:940px">
       <div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--rule);padding-bottom:10px;margin-bottom:16px">
@@ -624,6 +627,7 @@ function renderBlindCard() {
 async function voteBlind(label, alsoSave) {
   const it = BLIND_QUEUE[0];
   if (!it) return;
+  const elapsed_ms = BLIND_CARD_SHOWN_AT ? Math.max(0, Math.round(performance.now() - BLIND_CARD_SHOWN_AT)) : null;
   BLIND_QUEUE.shift();
   BLIND_RATED += 1;
   BLIND_REMAINING = Math.max(0, BLIND_REMAINING - 1);
@@ -633,6 +637,7 @@ async function voteBlind(label, alsoSave) {
     headers: {'Content-Type':'application/json'},
     body: JSON.stringify({
       cohort_id: it.cohort_id, listing_key: it.listing_key, label, arm: it.arm,
+      presented_idx: it.presented_idx, elapsed_ms,
       prospect_board: alsoSave ? 'Saved' : '',
     }),
   });
