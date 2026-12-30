@@ -95,6 +95,9 @@ class CatalogIndex:
         auth_path = OUT / 'photo_authenticity.json'
         self.auth_map = json.loads(auth_path.read_text()) if auth_path.exists() else {}
 
+        pq_path = OUT / 'photo_quality.json'
+        self.photo_quality = json.loads(pq_path.read_text()) if pq_path.exists() else {}
+
         self.items, self.by_id, self.by_key = [], {}, {}
         vector_blocks = [combo]
         for i, r in enumerate(rows):
@@ -130,6 +133,7 @@ class CatalogIndex:
                 'reject_reason': reject_no_price,
                 'expert': expert_map.get(lk),
                 'auth': self.auth_map.get(lk),
+                'photo_quality': float(self.photo_quality.get(lk, 0.78)),
             }
             self.items.append(item)
             self.by_id[i] = item
@@ -179,6 +183,7 @@ class CatalogIndex:
                         'reject_reason': cr.get('reject_reason'),
                         'expert': expert_map.get(lk),
                         'auth': self.auth_map.get(lk),
+                        'photo_quality': float(self.photo_quality.get(lk, 0.78)),
                     }
                     self.items.append(item)
                     self.by_id[idx] = item
@@ -271,6 +276,7 @@ class CatalogIndex:
                 'url': f'https://example.com/{lk}', 'path': str(p), 'photo': f'/photo/item/{idx}',
                 'taste_score': round(1.2 - idx * 0.1, 4), 'frozen_siglip': 0.5, 'frozen_moda': 0.6, 'frozen_combo': 0.55,
                 'past_vote': vote, 'in_size_ok': True, 'reject_reason': None, 'expert': None, 'auth': None,
+                'photo_quality': 0.55 if idx == 3 else 0.82,
             }
             self.items.append(item)
             self.by_id[idx] = item

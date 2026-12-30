@@ -74,7 +74,8 @@ class FeedEngine:
 
     def query_feed(
         self, q='', category='', max_price=None, price_mode='bands', strict_fit=True,
-        seed_id=None, inspo_id='', lens_id='', board='', thread='', cohort='all', limit=80,
+        seed_id=None, inspo_id='', lens_id='', board='', thread='', cohort='all',
+        gems_only=False, hide_pants_default=True, limit=80,
     ):
         prospects = self.store.get_prospects_map()
         dismissed = self.store.get_dismissed_set()
@@ -150,6 +151,8 @@ class FeedEngine:
         exclude_terms = nudge['exclude']
 
         default_thread_name = active_thread['name'] if active_thread else (threads[0]['name'] if threads else 'Dark')
+        pq_cut = 0.68
+        gems_count = 0
         candidates = []
         for it in self.catalog.items:
             lk = it['listing_key']
@@ -159,6 +162,17 @@ class FeedEngine:
             if auth and auth.get('label') in ('AI_GENERATED', 'STOCK_DROPSHIP'):
                 continue
             if strict_fit and not it['in_size_ok']:
+                continue
+            pq = float(it.get('photo_quality', 0.78))
+            is_low_q = pq < pq_cut
+            if is_low_q and it['taste_score'] > 0.0:
+                gems_count += 1
+            if gems_only and not is_low_q:
+                continue
+            if not gems_only and seed_vec is None and not board and is_low_q:
+                continue
+            # Keep secondhand pants opt-in via category chip or search (5.1% blind like rate vs 21.6% outerwear).
+            if hide_pants_default and not eff_category and not q and not board and not gems_only and seed_vec is None and it['category'] == 'pants':
                 continue
             if cohort == 'fresh' and not it.get('is_fresh'):
                 continue
@@ -222,6 +236,7 @@ class FeedEngine:
                 'prospected': p_info is not None,
                 'board': p_info['board'] if p_info else default_thread_name,
                 'taste_score': it['taste_score'],
+                'photo_quality': pq,
                 'expert_verdict': it['expert']['verdict'] if it['expert'] else None,
             }))
 
@@ -258,6 +273,7 @@ class FeedEngine:
             'flagged_count': len(self.catalog.get_flagged_items()),
             'cohorts': self.catalog.cohorts,
             'fresh_count': sum(1 for it in self.catalog.items if it.get('is_fresh')),
+            'gems_count': gems_count,
             'session_clicks': len(recent_clicks),
             'sold_hidden': len(sold_keys),
         }

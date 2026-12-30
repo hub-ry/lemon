@@ -56,6 +56,22 @@ python3 benchmark_bg_strip.py
 - **4-pillar critic (`discovery_lab/expert.py`):** On the top 37 ranked items from that 111-item pool (`10/37` liked, `27.0%` subset base rate), recommended 5 items (`4 BUY`, `1 MAYBE`) and passed on 32; `4/5` recommendations were real Dec 23 likes (`80%` precision, `4/10` recall; small sample `n = 37`, needs a fresh cohort).
 - **Within noise (inconclusive at n=527):** Online order replay (`0.728 -> 0.737`), last-40 weighting (`0.725`), and offline bandit replay (`47` vs `51` likes of `105`).
 
+## Fresh unseen cross-marketplace blind evaluation (`dec29`, `n = 1,355`)
+
+All models below were trained **only** on Dec 19-23 Depop/Vinted votes (`n = 1,292`) and frozen before scraping **1,929 unseen Grailed listings** (`dec29`). Ryan blindly rated **1,355** items (`163` likes, **`12.0%`** strict "standout piece" base rate) across a 4-arm randomized interleaved queue (`siglip`, `moda`, `combo`, `random`) with scores hidden:
+
+| Frozen Model (zero retraining) | ROC-AUC | Avg Precision | NDCG@20 | Likes@20 | Likes@50 |
+|---|---:|---:|---:|---:|---:|
+| **MODA (fashion-tuned SigLIP)** | **`0.7824`** | **`0.4596`** | **`0.8787`** | **`17/20` (85%)** | **`33/50` (66%)** |
+| **SigLIP + MODA combo** | `0.7772` | `0.4562` | `0.8257` | `16/20` (80%) | `33/50` (66%) |
+| **Vanilla SigLIP** | `0.7690` | `0.4315` | `0.7918` | `15/20` (75%) | `30/50` (60%) |
+| *Random baseline (`12.0%`)* | *`0.5000`* | *`0.1203`* | - | *`2.4/20`* | *`6.0/50`* |
+
+- **7.1x precision lift at top 20 (`17/20` standout likes vs. `12.0%` base rate)** with zero-shot cross-marketplace generalization from Depop/Vinted to Grailed.
+- **Randomized blind arm hit rates across all 1,355 items:** `combo` `13.9%` (`47/339`), `moda` `13.6%` (`46/339`), `siglip` `13.6%` (`46/339`) vs. `random` `7.1%` (`24/338`) - ~2x lift across the entire queue.
+- **MODA vs. SigLIP paired bootstrap 95% CI:** AUC `+0.0135 [-0.0049, +0.0319]`, NDCG@20 `+0.0859 [-0.0672, +0.2700]` (MODA leads every metric; gap to vanilla SigLIP still crosses zero slightly).
+- **Per-category blind like rates (`dec29`):** Outerwear **`21.6%`** (`90/417`), Accessories **`14.3%`** (`11/77`), Knits **`9.9%`** (`35/355`), Pants **`5.1%`** (`19/374`), Tops **`3.8%`** (`12/320`). This confirmed quantitatively that Lemon is strongest as a **standout outerwear / knit / accessory finder** rather than a basics or secondhand-pants finder, and calibrated `diversify_feed`'s soft category shares accordingly.
+
 ## Offline pipeline ablation, scaling & HTTP latency (`discovery_lab/benchmark_pipeline.py`)
 
 Evaluating the shared static ranking stack (`Dec 19` train -> `Dec 23` test; brand medians computed strictly on `Dec 19` to prevent leakage; live click-session decay from `POST /api/click` is excluded from static offline evaluation):
@@ -71,4 +87,4 @@ Evaluating the shared static ranking stack (`Dec 19` train -> `Dec 23` test; bra
 - **End-to-end live HTTP `GET /api/feed?max_price=bands` (3,221 real items):**
   - Sequential (30 reqs): **`p50=18.9ms / p95=21.2ms / p99=21.9ms`**.
   - 8 concurrent workers (40 reqs): **`p50=127.8ms / p95=200.3ms / p99=482.1ms`**, **`51.3 req/s`**.
-- **Remaining gap:** All offline metrics above still share the single held-out `Dec 23` test day (`n = 527`), and `dec29` needs ~500 untouched blind votes via **Blind Eval** for independent fresh-cohort validation.
+- **Remaining gap:** Multi-user generalization (beyond a single user) and longitudinal post-purchase wear outcomes remain future work.

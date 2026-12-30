@@ -123,6 +123,7 @@ def make_handler(app: LemonApp):
                     inspo_id=qs.get('inspo_id', [''])[0], lens_id=qs.get('lens_id', [''])[0],
                     board=qs.get('board', [''])[0], thread=qs.get('thread', [''])[0],
                     cohort=qs.get('cohort', ['all'])[0],
+                    gems_only=qs.get('gems', ['0'])[0] == '1',
                 ))
             if path == '/api/blind_queue':
                 mp_raw = qs.get('max_price', [''])[0]

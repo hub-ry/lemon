@@ -44,11 +44,19 @@ def test_mannequin_cache_key_includes_shoe_style(tmp_path):
 def test_demo_feed_bands_nudges_diversity_and_inspo_lens(tmp_path):
     app = LemonApp(demo=True, db_path=tmp_path / 'lemon.sqlite', demo_dir=tmp_path / 'imgs')
 
-    # All feed applies smart category bands and category diversity.
+    # All feed applies smart bands, hides low-quality photos, and keeps secondhand pants opt-in.
     res = app.feed.query_feed(price_mode='bands')
-    assert res['total'] == 8
+    assert res['total'] == 4
     cats = [it['category'] for it in res['items']]
-    assert 'outerwear' in cats and 'pants' in cats and 'knits' in cats
+    assert 'outerwear' in cats and 'knits' in cats and 'pants' not in cats
+
+    # Explicit pants filter still surfaces in-size pants cleanly.
+    pants_res = app.feed.query_feed(category='pants', price_mode='bands')
+    assert pants_res['total'] == 3 and all(it['category'] == 'pants' for it in pants_res['items'])
+
+    # Hidden Gems routes low-quality photos with positive taste into the thrifting tab.
+    gems_res = app.feed.query_feed(gems_only=True, price_mode='bands')
+    assert gems_res['total'] == 1 and gems_res['items'][0]['listing_key'] == 'demo:4'
 
     # Conversational nudge parses price, category, and negative exclusions cleanly.
     nudge_res = app.feed.query_feed(q='wide dark wool pants under $50 no denim', price_mode='bands')
@@ -87,7 +95,10 @@ def test_http_server_endpoints_end_to_end(tmp_path):
                 assert r.status == 200 and len(r.read()) > 100
 
         feed = json.loads(urllib.request.urlopen(f'{base}/api/feed?max_price=bands', timeout=5).read())
-        assert feed['total'] == 8 and len(feed['items']) == 8
+        assert feed['total'] == 4 and len(feed['items']) == 4
+
+        gems = json.loads(urllib.request.urlopen(f'{base}/api/feed?gems=1&max_price=bands', timeout=5).read())
+        assert gems['total'] == 1
 
         req = urllib.request.Request(
             f'{base}/api/prospect',

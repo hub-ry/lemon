@@ -106,7 +106,8 @@ Strict anti-hallucination rules:
 2. Separate REAL heritage/craft brands from department-store house brands (Sears Fieldmaster, St. John's Bay, Croft & Barrow). $15-$20 for a Sears/JCPenney knit is FAIR, not a STEAL.
 3. Enforce the user's vibe, palette, fit, and fabric constraints from the provided style profile strictly.
 4. Only suggest physically realistic layering (never wear a pullover sweater OVER a heavyweight hoodie).
-5. Be selective: BUY (score >= 72) only if you'd genuinely recommend buying it today.
+5. Penalize knitwear/sweaters visibly stretched out on thin hangers (shoulder bumps, warped collar/drape -> PASS or downgrade even if the brand is good).
+6. Be selective: BUY (score >= 72) only if you'd genuinely recommend buying it today.
 
 Return ONLY valid JSON matching the schema.
 """

@@ -431,7 +431,7 @@ def diversify_feed(scored_items, limit=80, max_cat_run=1, max_brand_run=1, vecto
     cat_counts = {}
     recent_cats = []
     recent_brands = []
-    soft_share = {'outerwear': 0.30, 'pants': 0.28, 'knits': 0.20, 'tops': 0.20, 'accessories': 0.10, 'other': 0.08}
+    soft_share = {'outerwear': 0.42, 'knits': 0.25, 'accessories': 0.14, 'tops': 0.11, 'pants': 0.08, 'other': 0.06}
 
     short_vecs = None
     max_recent_sims = None
@@ -490,5 +490,41 @@ def diversify_feed(scored_items, limit=80, max_cat_run=1, max_brand_run=1, vecto
         recent_brands.append(brand)
 
     return selected
+
+
+def score_photo_quality(image_path):
+    """Fast local photo-quality score in [0, 1] from sharpness, exposure, contrast, and resolution."""
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    try:
+        im = ImageOps.exif_transpose(Image.open(image_path)).convert('RGB')
+    except Exception:
+        return 0.5
+    w, h = im.size
+    res_score = min(1.0, min(w, h) / 480.0)
+
+    small = im.resize((160, 160), Image.Resampling.BILINEAR)
+    gray = np.asarray(small.convert('L'), dtype=np.float32) / 255.0
+
+    # Gradient magnitude proxy for sharpness/focus (no OpenCV required in lightweight CI).
+    gx = np.diff(gray, axis=1)
+    gy = np.diff(gray, axis=0)
+    sharp_raw = float(np.mean(np.abs(gx)) + np.mean(np.abs(gy)))
+    sharp_score = min(1.0, sharp_raw / 0.11)
+
+    # Penalize very dark bedroom lighting (<0.22) or blown-out flash (>0.88).
+    mean_lum = float(gray.mean())
+    if mean_lum < 0.22:
+        exp_score = max(0.0, mean_lum / 0.22)
+    elif mean_lum > 0.88:
+        exp_score = max(0.0, (1.0 - mean_lum) / 0.12)
+    else:
+        exp_score = 1.0
+
+    contrast_score = min(1.0, float(gray.std()) / 0.22)
+    score = 0.35 * sharp_score + 0.25 * exp_score + 0.25 * contrast_score + 0.15 * res_score
+    return round(max(0.0, min(1.0, score)), 3)
+
 
 

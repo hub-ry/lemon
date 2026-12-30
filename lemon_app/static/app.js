@@ -30,12 +30,13 @@ async function api(url, opts) {
 function setView(v) {
   VIEW = v;
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
-  ['explore', 'blind', 'prospects', 'closet', 'inspo', 'flagged'].forEach(name => {
+  ['explore', 'gems', 'blind', 'prospects', 'closet', 'inspo', 'flagged'].forEach(name => {
     document.getElementById('view-' + name).classList.toggle('hidden', name !== v);
   });
   document.getElementById('subbar').classList.toggle('hidden', v !== 'explore');
   if (v !== 'explore') document.getElementById('lensStrip').classList.add('hidden');
   if (v === 'explore') loadFeed();
+  else if (v === 'gems') loadGems();
   else if (v === 'blind') loadBlindQueue();
   else if (v === 'prospects') loadProspects();
   else if (v === 'closet') loadCloset();
@@ -83,6 +84,7 @@ async function loadFeed() {
   if (LENS_ID) params.set('lens_id', LENS_ID);
   const data = await api('/api/feed?' + params);
   document.getElementById('navProspects').textContent = data.prospect_count ? `Saved (${data.prospect_count})` : 'Saved';
+  document.getElementById('navGems').textContent = data.gems_count ? `Hidden Gems (${data.gems_count})` : 'Hidden Gems';
   document.getElementById('navFlagged').textContent = data.flagged_count ? `Flagged (${data.flagged_count})` : 'Flagged';
   document.getElementById('navBlind').textContent = data.fresh_count ? `Blind Eval (${data.fresh_count})` : 'Blind Eval';
   document.getElementById('feedMeta').textContent = `${data.total} items`;
@@ -94,6 +96,18 @@ async function loadFeed() {
   el.innerHTML = data.items.length
     ? data.items.map(pinCardHtml).join('')
     : '<p style="color:var(--muted);padding:24px 0">No matches. Try Any $ or clear filters.</p>';
+}
+
+async function loadGems() {
+  const maxP = document.getElementById('maxPriceSel').value;
+  const strict = document.getElementById('strictFit').checked ? '1' : '0';
+  const params = new URLSearchParams({ gems: '1', max_price: maxP, strict_fit: strict });
+  const data = await api('/api/feed?' + params);
+  document.getElementById('navGems').textContent = data.gems_count ? `Hidden Gems (${data.gems_count})` : 'Hidden Gems';
+  const el = document.getElementById('view-gems');
+  el.innerHTML = data.items.length
+    ? data.items.map(pinCardHtml).join('')
+    : '<p style="color:var(--muted);padding:24px 0">No hidden gems in this price band right now.</p>';
 }
 
 function clearLens() {
