@@ -121,7 +121,7 @@ def make_handler(app: LemonApp):
                     q=q, category=cat, max_price=max_price, price_mode=price_mode,
                     strict_fit=strict_fit, seed_id=seed_id,
                     inspo_id=qs.get('inspo_id', [''])[0], lens_id=qs.get('lens_id', [''])[0],
-                    board=qs.get('board', [''])[0], thread=qs.get('thread', [''])[0],
+                    board=qs.get('board', [''])[0],
                     cohort=qs.get('cohort', ['all'])[0],
                     gems_only=qs.get('gems', ['0'])[0] == '1',
                 ))
