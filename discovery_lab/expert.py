@@ -15,6 +15,7 @@ import numpy as np
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
+from discovery_ops import compute_deal_signal, effective_max_price, infer_category, normalize_size
 from extract import OUT, ROOT
 from policy import fit
 
@@ -35,51 +36,35 @@ TITLE_SMALL_RE = re.compile(r"\b(mens?\s+)?(xxs|xs|size\s+s|size\s+m|mens?\s+s|m
 WAIST_RE = re.compile(r"\bw?\s*(2[4-9]|3[0-9]|4[0-8])\s*(?:x\s*(2[6-9]|3[0-8])|\"|\bin\b)?", re.I)
 
 
-def deterministic_reject_reason(item, max_price=40.0):
+def deterministic_reject_reason(item, max_price=None):
     """Return a short reason string if item fails deterministic gates, else None."""
+    title = item.get('title') or ''
+    category = item.get('category') or infer_category(title)
+    cap = effective_max_price(category, max_price=max_price)
     price = item.get('price')
-    if price is None or float(price) > max_price:
+    if price is None or float(price) > cap:
         return 'over_budget'
 
     brand = (item.get('brand') or '').strip().lower()
     if brand in JUNK_BRANDS:
         return 'junk_brand'
 
-    title = item.get('title') or ''
     size = (item.get('size') or '').strip()
 
     if WOMENS_RE.search(title) or WOMENS_RE.search(size):
         return 'womens'
 
-    # Reject obvious wrong letter sizes (XS/S/M/3XL+)
+    norm = normalize_size(size, title)
+    if norm['letter'] in ('XXS', 'XS', 'S', 'M', '3XL', '4XL'):
+        return 'wrong_size'
     norm_size = re.sub(r'\s+', '', size).split('/')[0]
     if norm_size and BAD_TOP_SIZE_RE.match(norm_size):
         return 'wrong_size'
-    if not norm_size and TITLE_SMALL_RE.search(title):
+    if not norm_size and not norm['letter'] and TITLE_SMALL_RE.search(title):
         return 'wrong_size'
 
-    # Parse waist & inseam from BOTH size and title so bare "W34" doesn't hide "34 x 30" in title
-    m_size = re.match(r'^\s*W?\s*(\d{2})(?:\s*x\s*(\d{2}))?\s*"?\s*$', size, re.I)
-    m_title_pair = re.search(r'\b(\d{2})\s*x\s*(\d{2})\b', title, re.I)
-    m_title_w = re.search(r'\bW\s*(\d{2})\b', title, re.I)
-    m_title_l = re.search(r'\b(?:L|inseam)\s*[:=]?\s*(\d{2})\b', title, re.I)
-
-    w = None
-    inseam = None
-    if m_size:
-        w = int(m_size.group(1))
-        if m_size.group(2):
-            inseam = int(m_size.group(2))
-    if m_title_pair:
-        if w is None:
-            w = int(m_title_pair.group(1))
-        if inseam is None:
-            inseam = int(m_title_pair.group(2))
-    if w is None and m_title_w:
-        w = int(m_title_w.group(1))
-    if inseam is None and m_title_l:
-        inseam = int(m_title_l.group(1))
-
+    w = norm['waist']
+    inseam = norm['inseam']
     if w is not None and (w < 33 or w > 36):
         return 'wrong_waist'
     if inseam is not None and inseam < 32:
@@ -129,11 +114,10 @@ Return ONLY valid JSON matching the schema.
 
 def judge_one(item, bible, api_key, brand_med):
     img_b64 = base64.b64encode(Path(item['path']).read_bytes()).decode('ascii')
-    b_low = (item.get('brand') or '').strip().lower()
+    deal = compute_deal_signal(item.get('price'), item.get('brand'), brand_med)
     comp_str = 'no local brand comps'
-    if b_low in brand_med:
-        med, cnt = brand_med[b_low]
-        comp_str = f'local brand median ${med} across {cnt} listings'
+    if deal:
+        comp_str = f"local brand median ${deal['median']} across {deal['count']} listings ({deal['badge']}, {deal['pct_diff']:+d}%)"
     price_str = f"${item['price']:.2f}" if item.get('price') is not None else 'Unknown'
     user_text = (
         f"LISTING TO EVALUATE:\n"
@@ -200,7 +184,7 @@ def judge_one(item, bible, api_key, brand_med):
         }
 
 
-def main(max_price=40.0, top_each=22):
+def main(max_price=None, top_each=22):
     api_key = load_api_key()
     bible = BIBLE_PATH.read_text()
     meta, brand_med = load_metadata_and_comps()
@@ -235,7 +219,8 @@ def main(max_price=40.0, top_each=22):
         else:
             valid_idx.append(i)
 
-    print(f'Stage 0 deterministic filter (527 Dec 23 items -> {len(valid_idx)} valid <=${max_price:.0f} in-size items):')
+    cap_label = f'<=${max_price:.0f}' if max_price is not None else 'category-band'
+    print(f'Stage 0 deterministic filter (527 Dec 23 items -> {len(valid_idx)} valid {cap_label} in-size items):')
     print('  Dropped:', dict(rejects))
     print(f'  Valid pool likes: {sum(truth[i] for i in valid_idx)}/{len(valid_idx)}')
 

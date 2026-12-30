@@ -1,0 +1,302 @@
+"""Catalog, cohort, inspo, and closet index with a self-contained synthetic demo builder."""
+import json
+import sqlite3
+import statistics
+from pathlib import Path
+
+import numpy as np
+from sklearn.preprocessing import normalize
+from threadpoolctl import threadpool_limits
+
+from discovery_ops import compute_deal_signal, infer_category, multi_interest_scores, normalize_size
+from expert import deterministic_reject_reason
+from extract import OUT
+from policy import fit
+
+from lemon_app.config import CLOSET_DIR, COHORTS_DIR, INSPO_DIR, ROOT
+
+
+class CatalogIndex:
+    def __init__(self, style_cfg, demo=False, demo_dir=None):
+        self.style_cfg = style_cfg
+        self.demo = demo
+        self.demo_dir = Path(demo_dir) if demo_dir else None
+        self.items = []
+        self.by_id = {}
+        self.by_key = {}
+        self.vectors = np.zeros((0, 8), dtype=np.float32)
+        self.brand_med = {}
+        self.auth_map = {}
+        self.cohorts = []
+        self.inspo = []
+        self.inspo_by_id = {}
+        self.inspo_vecs = None
+        self.inspo_affinity = np.zeros(0, dtype=np.float32)
+        self.liked_brands = set()
+        self.closet = []
+        self.closet_by_id = {}
+        self.reload()
+
+    def reload(self):
+        if self.demo:
+            self._load_synthetic_demo()
+        else:
+            self._load_local_catalog()
+
+    def _load_local_catalog(self):
+        data = np.load(OUT / 'photos.npz')
+        rows = json.loads(str(data['rows']))
+        siglip = normalize(np.load(OUT / 'siglip.npz')['x'])
+        moda = normalize(np.load(OUT / 'moda.npz')['x'])
+        combo = normalize(np.hstack([siglip, moda]))
+
+        meta = {}
+        brand_prices = {}
+        pf_db = ROOT / 'personal_finder.sqlite'
+        st_db = ROOT / 'sell_tracker.sqlite'
+        if pf_db.is_file():
+            with sqlite3.connect(f'file:{pf_db}?mode=ro', uri=True) as db:
+                for lk, size, url in db.execute('SELECT listing_key, size, url FROM personal_votes'):
+                    meta[lk] = {'size': size or '', 'url': url or ''}
+        if st_db.is_file():
+            with sqlite3.connect(f'file:{st_db}?mode=ro', uri=True) as db:
+                for lk, brand, price, size in db.execute('SELECT listing_key, brand, last_price, size FROM listings'):
+                    if lk in meta and not meta[lk]['size'] and size:
+                        meta[lk]['size'] = size
+                    b = (brand or '').strip().lower()
+                    if b and price is not None and price > 0:
+                        brand_prices.setdefault(b, []).append(float(price))
+        self.brand_med = {
+            b: (round(statistics.median(ps), 1), len(ps))
+            for b, ps in brand_prices.items() if len(ps) >= 3
+        }
+
+        y = np.array([int(r['label'] == 1) for r in rows])
+        # Prefer background-stripped embeddings for enduring taste scoring when cached (+0.029 AUC on Dec 23).
+        taste_x = combo
+        sig_nb_p, mod_nb_p = OUT / 'siglip_nobg.npz', OUT / 'moda_nobg.npz'
+        if sig_nb_p.is_file() and mod_nb_p.is_file():
+            sig_nb = normalize(np.load(sig_nb_p)['x'])
+            mod_nb = normalize(np.load(mod_nb_p)['x'])
+            if len(sig_nb) == len(rows) and len(mod_nb) == len(rows):
+                taste_x = normalize(np.hstack([sig_nb, mod_nb]))
+        with threadpool_limits(limits=1):
+            base_scores = fit(taste_x, y).decision_function(taste_x)
+
+        expert_map = {}
+        for fname in ('expert_40_v2.json', 'expert_40.json'):
+            p = OUT / fname
+            if p.exists():
+                for k, v in json.loads(p.read_text()).items():
+                    if k not in expert_map and v.get('score', -1) >= 0:
+                        expert_map[k] = v
+
+        auth_path = OUT / 'photo_authenticity.json'
+        self.auth_map = json.loads(auth_path.read_text()) if auth_path.exists() else {}
+
+        self.items, self.by_id, self.by_key = [], {}, {}
+        vector_blocks = [combo]
+        for i, r in enumerate(rows):
+            lk = r['listing_key']
+            m = meta.get(lk, {})
+            size_raw = m.get('size', '')
+            title = r.get('title') or ''
+            size = normalize_size(size_raw, title)['canonical'] or size_raw
+            cat = infer_category(title)
+            price = float(r['price']) if r.get('price') is not None else None
+            reject_no_price = deterministic_reject_reason(
+                {'price': 10.0, 'brand': r.get('brand'), 'title': title, 'size': size_raw, 'category': cat},
+                max_price=9999.0,
+            )
+            item = {
+                'id': i,
+                'listing_key': lk,
+                'source': 'depop' if lk.startswith('depop:') else 'vinted',
+                'cohort': 'archive',
+                'is_fresh': False,
+                'title': title,
+                'brand': r.get('brand') or '',
+                'size': size,
+                'price': price,
+                'category': cat,
+                'deal': compute_deal_signal(price, r.get('brand'), self.brand_med),
+                'url': m.get('url', ''),
+                'path': r['path'],
+                'photo': f'/photo/item/{i}',
+                'taste_score': round(float(base_scores[i]), 4),
+                'past_vote': int(y[i]),
+                'in_size_ok': reject_no_price is None,
+                'reject_reason': reject_no_price,
+                'expert': expert_map.get(lk),
+                'auth': self.auth_map.get(lk),
+            }
+            self.items.append(item)
+            self.by_id[i] = item
+            self.by_key[lk] = item
+
+        self.cohorts = []
+        if COHORTS_DIR.is_dir():
+            for cdir in sorted(COHORTS_DIR.iterdir()):
+                npz_path = cdir / 'cohort.npz'
+                if not cdir.is_dir() or not npz_path.is_file():
+                    continue
+                cid = cdir.name
+                cnpz = np.load(npz_path)
+                crows = json.loads(str(cnpz['rows']))
+                c_cmb = normalize(np.hstack([normalize(cnpz['siglip']), normalize(cnpz['moda'])]))
+                keep_idx, added = [], 0
+                for j, cr in enumerate(crows):
+                    lk = cr['listing_key']
+                    if lk in self.by_key:
+                        continue
+                    idx = len(self.items)
+                    keep_idx.append(j)
+                    cat = cr.get('category') or infer_category(cr.get('title', ''))
+                    c_price = float(cr['price']) if cr.get('price') is not None else None
+                    c_size = normalize_size(cr.get('size') or '', cr.get('title') or '')['canonical'] or (cr.get('size') or '')
+                    item = {
+                        'id': idx,
+                        'listing_key': lk,
+                        'source': cr.get('source') or 'web',
+                        'cohort': cid,
+                        'is_fresh': True,
+                        'title': cr.get('title') or '',
+                        'brand': cr.get('brand') or '',
+                        'size': c_size,
+                        'price': c_price,
+                        'category': cat,
+                        'deal': compute_deal_signal(c_price, cr.get('brand'), self.brand_med),
+                        'url': cr.get('url') or '',
+                        'path': cr['path'],
+                        'photo': f'/photo/item/{idx}',
+                        'taste_score': round(float(cr.get('frozen_combo', 0.0)), 4),
+                        'frozen_siglip': float(cr.get('frozen_siglip', 0.0)),
+                        'frozen_moda': float(cr.get('frozen_moda', 0.0)),
+                        'frozen_combo': float(cr.get('frozen_combo', 0.0)),
+                        'past_vote': None,
+                        'in_size_ok': bool(cr.get('in_size_ok', True)),
+                        'reject_reason': cr.get('reject_reason'),
+                        'expert': expert_map.get(lk),
+                        'auth': self.auth_map.get(lk),
+                    }
+                    self.items.append(item)
+                    self.by_id[idx] = item
+                    self.by_key[lk] = item
+                    added += 1
+                if keep_idx:
+                    vector_blocks.append(c_cmb[keep_idx])
+                    manifest_p = cdir / 'manifest.json'
+                    mdata = json.loads(manifest_p.read_text()) if manifest_p.exists() else {}
+                    self.cohorts.append({
+                        'cohort_id': cid,
+                        'count': added,
+                        'in_size_ok': mdata.get('in_size_ok', added),
+                        'frozen_at': mdata.get('frozen_at', ''),
+                    })
+        self.vectors = np.vstack(vector_blocks)
+
+        self.inspo = []
+        if INSPO_DIR.is_dir():
+            for p in sorted(INSPO_DIR.glob('*.jpg')):
+                if p.name.startswith('._') or 'hat_crop' in p.name:
+                    continue
+                self.inspo.append({
+                    'id': p.stem, 'label': p.stem.replace('_', ' '),
+                    'photo': f'/photo/inspo/{p.name}', 'path': str(p),
+                })
+
+        self.liked_brands = {
+            (it['brand'] or '').strip().lower()
+            for it in self.items
+            if it.get('past_vote') == 1 and (it.get('brand') or '').strip()
+        }
+        self.inspo_by_id = {ins['id']: ins for ins in self.inspo}
+        self.inspo_affinity = np.zeros(len(self.items), dtype=np.float32)
+        if self.inspo:
+            try:
+                from lens import load_or_encode_inspo
+
+                self.inspo_vecs = load_or_encode_inspo(self.inspo)
+                if self.inspo_vecs:
+                    anchor_mat = np.vstack([self.inspo_vecs[ins['id']] for ins in self.inspo if ins['id'] in self.inspo_vecs])
+                    self.inspo_affinity = multi_interest_scores(self.vectors, anchor_mat, top_m=3)
+            except Exception:
+                self.inspo_vecs = None
+
+        self.closet = []
+        for c in self.style_cfg.get('closet') or []:
+            p = CLOSET_DIR / c['file']
+            if p.is_file():
+                self.closet.append({**c, 'photo': f'/photo/closet/{c["file"]}', 'path': str(p)})
+        self.closet_by_id = {c['id']: c for c in self.closet}
+
+    def _load_synthetic_demo(self):
+        """Build a reproducible offline demo catalog with synthetic swatch photos (no external drives needed)."""
+        from PIL import Image
+
+        img_dir = self.demo_dir or (ROOT / '.cache/demo_images')
+        img_dir.mkdir(parents=True, exist_ok=True)
+
+        fixtures = [
+            ('demo:1', 'Barbour', 'Olive Waxed Anorak Jacket', 'XL', 110.0, 'outerwear', (48, 62, 46), [0.9, 0.2, 0.1, 0.0], 1),
+            ('demo:2', 'Pendleton', 'Wide Dark Wool Pleated Pants 34x34', 'W34 L34', 42.0, 'pants', (34, 34, 38), [0.1, 0.9, 0.2, 0.0], 1),
+            ('demo:3', 'Woolrich', 'Charcoal Heavyweight Wool Sweater', 'L', 36.0, 'knits', (55, 55, 58), [0.2, 0.8, 0.4, 0.1], 1),
+            ('demo:4', 'Carhartt', 'Faded Tan Canvas Work Jacket', 'XL', 68.0, 'outerwear', (145, 118, 88), [0.8, 0.1, 0.5, 0.0], 1),
+            ('demo:5', 'L.L. Bean', 'Dark Plaid Flannel Overshirt', 'L Tall', 28.0, 'tops', (62, 42, 46), [0.3, 0.4, 0.8, 0.2], 0),
+            ('demo:6', 'Engineered Garments', 'Black Technical Cargo Trousers 34x34', '34x34', 88.0, 'pants', (28, 30, 32), [0.7, 0.7, 0.1, 0.1], 0),
+            ('demo:7', 'Barbour', 'Wool Tartan Plaid Scarf', 'OS', 34.0, 'accessories', (42, 54, 44), [0.5, 0.5, 0.5, 0.5], 0),
+            ('demo:8', 'Carhartt', 'Washed Indigo Denim Pants 34x34', '34x34', 45.0, 'pants', (45, 65, 95), [0.2, 0.3, 0.1, 0.9], 0),
+        ]
+        self.brand_med = {'barbour': (175.0, 10), 'carhartt': (95.0, 15), 'pendleton': (65.0, 8), 'woolrich': (55.0, 6)}
+        self.auth_map = {}
+        self.items, self.by_id, self.by_key, vecs = [], {}, {}, []
+        for idx, (lk, brand, title, size_raw, price, cat, rgb, raw_v, vote) in enumerate(fixtures):
+            p = img_dir / f'demo_{idx}.jpg'
+            if not p.is_file():
+                Image.new('RGB', (240, 300), rgb).save(p, format='JPEG')
+            sz = normalize_size(size_raw, title)['canonical'] or size_raw
+            item = {
+                'id': idx, 'listing_key': lk, 'source': 'demo', 'cohort': 'demo', 'is_fresh': True,
+                'title': title, 'brand': brand, 'size': sz, 'price': price, 'category': cat,
+                'deal': compute_deal_signal(price, brand, self.brand_med),
+                'url': f'https://example.com/{lk}', 'path': str(p), 'photo': f'/photo/item/{idx}',
+                'taste_score': round(1.2 - idx * 0.1, 4), 'frozen_siglip': 0.5, 'frozen_moda': 0.6, 'frozen_combo': 0.55,
+                'past_vote': vote, 'in_size_ok': True, 'reject_reason': None, 'expert': None, 'auth': None,
+            }
+            self.items.append(item)
+            self.by_id[idx] = item
+            self.by_key[lk] = item
+            vecs.append(raw_v)
+
+        self.vectors = normalize(np.array(vecs, dtype=np.float32))
+        self.cohorts = [{'cohort_id': 'demo', 'count': len(self.items), 'in_size_ok': len(self.items), 'frozen_at': 'demo'}]
+        self.liked_brands = {'barbour', 'pendleton', 'woolrich', 'carhartt'}
+        self.inspo = [{'id': 'demo_dark', 'label': 'Dark Wool Coat', 'photo': '/photo/item/0', 'path': self.items[0]['path']}]
+        self.inspo_by_id = {'demo_dark': self.inspo[0]}
+        self.inspo_vecs = {'demo_dark': self.vectors[0]}
+        self.inspo_affinity = multi_interest_scores(self.vectors, self.vectors[:2], top_m=2)
+        self.closet = [
+            {'id': 'tech_black_pants', 'name': 'Black Tech Pants', 'slot': 'bottom', 'photo': '/photo/item/5', 'path': self.items[5]['path'], 'desc': 'wide black pants'},
+            {'id': 'charcoal_snap', 'name': 'Charcoal Snap Fleece', 'slot': 'mid', 'photo': '/photo/item/2', 'path': self.items[2]['path'], 'desc': 'charcoal fleece'},
+        ]
+        self.closet_by_id = {c['id']: c for c in self.closet}
+
+    def get_flagged_items(self):
+        out = []
+        for it in self.items:
+            a = it.get('auth')
+            if a and a.get('label') in ('AI_GENERATED', 'STOCK_DROPSHIP'):
+                out.append({
+                    'id': it['id'], 'listing_key': it['listing_key'], 'title': it['title'],
+                    'brand': it['brand'], 'price': it['price'], 'size': it['size'],
+                    'source': it['source'], 'photo': it['photo'], 'url': it['url'],
+                    'label': a['label'], 'confidence': a.get('confidence', 0), 'reason': a.get('reason', ''),
+                })
+        return out
+
+    def unflag_item(self, listing_key):
+        self.auth_map[listing_key] = {'label': 'REAL_SECONDHAND', 'confidence': 100, 'reason': 'manually restored'}
+        if listing_key in self.by_key:
+            self.by_key[listing_key]['auth'] = self.auth_map[listing_key]
+        if not self.demo:
+            (OUT / 'photo_authenticity.json').write_text(json.dumps(self.auth_map, indent=2))

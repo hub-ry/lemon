@@ -1,48 +1,57 @@
 # Lemon
 
-Single-user secondhand clothing recommendation experiments and local exploration app.
+Single-user secondhand clothing discovery, visual lens, and studio mannequin workbench.
 
 Live write-up and archive snapshot: **https://lemon.ryhub.dev**
 
-## What is in this repo
+## Architecture
 
-- `discovery_lab/` - Chronological offline evaluation (`Dec 19` train -> `Dec 23` test), SigLIP vs. CLIP vs. MiniLM vs. MODA-Fashion-Distilled benchmarks, Stage-0 deterministic fit/budget filter (`expert.py`), and the 4-pillar structured VLM critic.
-- `lemon_app/` - Local Pinterest-style Explore UI (`server.py`, `static/index.html`, `static/architecture.html`) with Style Threads (`Dark`, `Dark Gorp`, `Indie`, `Wholesome`), session preface filtering, per-card visual similarity, AI-photo/dropship flagging (`audit_authenticity.py`), blind cohort evaluation, and studio mannequin try-on previews.
+- `discovery_lab/` - Chronological offline evaluation (`Dec 19` train -> `Dec 23` test), SigLIP vs. CLIP vs. MiniLM vs. MODA-Fashion-Distilled vs. background-stripped (`u2netp`) benchmarks (`benchmark_bg_strip.py`), shared discovery logic (`discovery_ops.py`: category-aware price bands, deal-vs-median scoring, size normalization, conversational nudge parsing, multi-interest Inspo max-pooling, category/brand/Visual MMR diversity, dynamic brand discovery, closet outfit recipes), garment-segmented reverse image search (`lens.py`), Stage-0 deterministic filtering (`expert.py`), and frozen cohort ingestion (`ingest_cohort.py`).
+- `lemon_app/` - Modular local Pinterest-style Explore web app:
+  - `config.py` - paths, env overrides (`LEMON_DB_PATH`, `LEMON_CLOSET_DIR`, `LEMON_INSPO_DIR`), model constants.
+  - `storage.py` - SQLite persistence (`ProspectStore`) for Style Threads, prospects, dismissed items, sessions, and blind cohort votes.
+  - `catalog.py` - `CatalogIndex` for archive + fresh cohorts + Inspo embeddings + self-contained `--demo` synthetic catalog.
+  - `ranking.py` - `FeedEngine` for multi-interest Explore ranking, conversational nudges, Lemon Lens brand discovery, and blind cohort evaluation.
+  - `providers.py` - `VisionProviders` for Gemini 4-pillar critic, BFL FLUX.2, and Gemini mannequin try-on with `shoe_style`-aware caching.
+  - `server.py` - Thin HTTP router and CLI entrypoint.
+  - `static/` - Separated `index.html`, `styles.css`, `app.js`, and `architecture.html`.
 - `personal_finder/` - Local feed ingestion, brand catalog, image caching, and profile ranking helpers.
 - `swipe_deck/` - Earlier local swipe-deck and outfit composition app (`run_swipe_deck.py`).
-- `tests/` - Unit tests for `personal_finder` and `swipe_deck` (plus `discovery_lab/test_policy.py` and `discovery_lab/test_ingest_cohort.py`).
+- `tests/` - Unit and integration tests (`test_lemon_app.py`, `test_personal_finder.py`, `test_swipe_deck.py`) plus `discovery_lab/test_*.py` and GitHub Actions CI (`.github/workflows/ci.yml`).
 
 ## Privacy & data boundary
 
 Raw SQLite databases (`personal_finder.sqlite`, `sell_tracker.sqlite`, `lemon_prospects.sqlite`), `.env` keys, cached embeddings (`.cache/`), personal style configs (`taste_bible.md`, `personal_style.json`), and personal closet/inspo photos are intentionally kept out of Git.
 
-## Running tests
+## Quick start (zero private data required)
 
 ```bash
+python3 -m pip install -e ".[dev]"
 python3 -m pytest -q tests/
-cd discovery_lab && python3 -m pytest -q test_policy.py
+python3 lemon_app/server.py --demo --port 8767
 ```
 
-## Running the offline benchmark (requires local SQLite + cached embeddings)
+For full local ML encoders, garment segmentation, and background-stripped embeddings:
 
 ```bash
+python3 -m pip install -e ".[ml,dev]"
 cd discovery_lab
 export HF_HUB_OFFLINE=1 LOKY_MAX_CPU_COUNT=4
+python3 -m pytest -q test_policy.py test_ingest_cohort.py test_discovery_ops.py
 python3 evaluate.py
 python3 benchmark_moda.py
-```
-
-## Running the local Explore UI
-
-```bash
-python3 lemon_app/server.py --port 8767
+python3 benchmark_bg_strip.py
 ```
 
 ## Summary of current offline evidence (single-user, one held-out day)
 
 - **Split:** 765 votes from Dec 19 (228 likes, 29.8% base rate) -> 527 votes from Dec 23 (134 likes, 25.4% base rate).
-- **SigLIP B/16 logistic regression:** ROC-AUC `0.728`, `31/50` likes in top 50 (`62.0%` precision, ~2.4x base rate) vs. `23/50` for 10-nearest-neighbor (`p ~ 0.1` on one 50-item slice).
-- **MODA-Fashion-Distilled:** Top-20 NDCG `0.452 -> 0.645` (95% bootstrap CI `[+0.003, +0.400]`, barely above zero on one day), dropped an `$840` Stone Island pass from `#1 -> #46`, but lost to vanilla SigLIP under a `$40` cap (`8/20` vs `10/20`).
-- **Deterministic Stage-0 filter:** Cuts 527 Dec 23 items to 111 valid under-`$40` in-size items (`18/111` likes, `16.2%` base rate) before any vision model runs.
+- **SigLIP B/16 logistic regression (raw):** ROC-AUC `0.728`, `31/50` likes in top 50 (`62.0%` precision, ~2.4x base rate) vs. `23/50` for 10-nearest-neighbor.
+- **Background-stripped embeddings (`u2netp` in memory, original seller photos kept for display):**
+  - `SigLIP (nobg)`: ROC-AUC `0.728 -> 0.751` (`+0.023`, 95% CI `[-0.005, +0.051]`), AP `0.461 -> 0.493`, `34/50` likes.
+  - `MODA (nobg)`: ROC-AUC `0.717 -> 0.741` (`+0.023`, 95% CI `[+0.003, +0.045]`), AP `0.485 -> 0.504`, `34/50` likes.
+  - `SigLIP+MODA combo (nobg)`: ROC-AUC `0.718 -> 0.747` (`+0.029`, 95% CI `[+0.004, +0.054]`), `35/50` likes (`70%` precision). Combining raw + nobg reached `36/50` (`72%`). Top-20 NDCG delta stayed within noise (`[-0.192, +0.097]`), and median top-50 asking price rose (`$125 -> $175`) as thrift-floor cues disappeared, motivating category-aware price bands and brand-median deal context.
+- **MODA-Fashion-Distilled (raw):** Top-20 NDCG `0.452 -> 0.645` (95% bootstrap CI `[+0.003, +0.400]`), dropped an `$840` Stone Island pass from `#1 -> #46`, but lost to vanilla SigLIP under a flat `$40` cap (`8/20` vs `10/20`).
+- **Deterministic Stage-0 filter:** Cuts 527 Dec 23 items to 111 valid under-`$40` in-size items (`18/111` likes, `16.2%` base rate) before any vision model runs; now defaults to category-aware price bands (`tops <= $55`, `knits <= $75`, `pants <= $95`, `outerwear <= $180`).
 - **4-pillar critic (`discovery_lab/expert.py`):** On the top 37 ranked items from that 111-item pool (`10/37` liked, `27.0%` subset base rate), recommended 5 items (`4 BUY`, `1 MAYBE`) and passed on 32; `4/5` recommendations were real Dec 23 likes (`80%` precision, `4/10` recall; small sample `n = 37`, needs a fresh cohort).
 - **Within noise (inconclusive at n=527):** Online order replay (`0.728 -> 0.737`), last-40 weighting (`0.725`), and offline bandit replay (`47` vs `51` likes of `105`).

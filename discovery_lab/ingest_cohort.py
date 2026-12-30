@@ -28,6 +28,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from benchmark_moda import REPO_ID as MODA_REPO, bootstrap_delta  # noqa: E402
+from discovery_ops import effective_max_price, infer_category, normalize_size  # noqa: E402
 from expert import deterministic_reject_reason  # noqa: E402
 from extract import OUT  # noqa: E402
 from policy import fit  # noqa: E402
@@ -119,17 +120,23 @@ def normalize_record(raw: dict):
     if price is None:
         price = parse_price(raw.get('price_display') or raw.get('price_text'))
 
+    title = str(raw.get('title') or '').strip()
+    raw_size = str(raw.get('size') or '').strip()
+    norm_sz = normalize_size(raw_size, title)
+    category = str(raw.get('category') or '').strip().lower() or infer_category(title)
+
     return {
         'listing_key': listing_key,
         'source': source,
         'external_id': ext_id,
         'url': url,
-        'title': str(raw.get('title') or '').strip(),
+        'title': title,
         'brand': str(raw.get('brand') or '').strip(),
         'price': price,
         'currency': str(raw.get('currency') or 'USD').strip() or 'USD',
-        'size': str(raw.get('size') or '').strip(),
-        'category': str(raw.get('category') or '').strip().lower(),
+        'size': norm_sz['canonical'] or raw_size,
+        'size_raw': raw_size,
+        'category': category,
         'color': str(raw.get('color') or '').strip(),
         'condition': str(raw.get('condition') or '').strip(),
         'image_url': image_url,
@@ -165,21 +172,26 @@ def _download_one(rec, img_dir: Path, timeout_s=15.0):
         return rec, None, None, f'{type(exc).__name__}: {exc}'
 
 
-def _encode_vit_model(rows, state_dict, batch_size=32, label='model'):
+def _encode_vit_model(rows, state_dict, batch_size=32, label='model', strip_bg=False):
     """Keep preprocessing identical to discovery_lab/siglip.py and benchmark_moda.py."""
     device = 'mps' if torch.backends.mps.is_available() else 'cpu'
     model = SiglipVisionModel(SiglipVisionConfig()).vision_model.eval()
     model.load_state_dict(state_dict, strict=True)
     model = model.to(device)
+    strip_fn = None
+    if strip_bg:
+        from lens import strip_background_pil
+
+        strip_fn = strip_background_pil
     outputs = []
     with torch.inference_mode():
         for i in range(0, len(rows), batch_size):
-            imgs = [
-                ImageOps.exif_transpose(Image.open(r['path']))
-                .convert('RGB')
-                .resize((224, 224), Image.Resampling.BICUBIC)
-                for r in rows[i:i + batch_size]
-            ]
+            imgs = []
+            for r in rows[i:i + batch_size]:
+                im = ImageOps.exif_transpose(Image.open(r['path'])).convert('RGB')
+                if strip_fn is not None:
+                    im = strip_fn(im)
+                imgs.append(im.resize((224, 224), Image.Resampling.BICUBIC))
             x = torch.tensor(np.stack(imgs), dtype=torch.float32).permute(0, 3, 1, 2) / 127.5 - 1
             outputs.append(model(x.to(device)).pooler_output.cpu().numpy())
             if i % 256 == 0:
@@ -187,12 +199,12 @@ def _encode_vit_model(rows, state_dict, batch_size=32, label='model'):
     return np.vstack(outputs)
 
 
-def encode_both_encoders(rows):
+def encode_both_encoders(rows, strip_bg=False):
     siglip_path = next(Path.home().glob('.cache/huggingface/hub/models--timm--ViT-B-16-SigLIP/snapshots/*/open_clip_model.safetensors'))
-    siglip_x = _encode_vit_model(rows, convert(load_file(siglip_path)), label='siglip')
+    siglip_x = _encode_vit_model(rows, convert(load_file(siglip_path)), label='siglip', strip_bg=strip_bg)
 
     moda_path = hf_hub_download(repo_id=MODA_REPO, filename='open_clip_model.safetensors', local_files_only=True)
-    moda_x = _encode_vit_model(rows, convert(load_file(moda_path)), label='moda')
+    moda_x = _encode_vit_model(rows, convert(load_file(moda_path)), label='moda', strip_bg=strip_bg)
     return siglip_x, moda_x
 
 
@@ -215,7 +227,7 @@ def load_historical_train():
     return siglip_hist, moda_hist, combo_hist, y_hist, seen_keys, seen_digests
 
 
-def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12):
+def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=False):
     raw_records = load_raw_records(input_path)
     if not raw_records:
         raise SystemExit(f'No JSON records found in {input_path}')
@@ -272,7 +284,7 @@ def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12):
     # Deterministic order for reproducible caches
     rows.sort(key=lambda r: r['listing_key'])
 
-    siglip_raw, moda_raw = encode_both_encoders(rows)
+    siglip_raw, moda_raw = encode_both_encoders(rows, strip_bg=strip_bg)
     siglip_new = normalize(siglip_raw)
     moda_new = normalize(moda_raw)
     combo_new = normalize(np.hstack([siglip_new, moda_new]))
@@ -309,7 +321,15 @@ def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12):
         'total_raw': len(raw_records),
         'ingested': len(rows),
         'in_size_ok': sum(1 for r in rows if r['in_size_ok']),
-        'under_40_in_size': sum(1 for r in rows if r['in_size_ok'] and r['price'] is not None and r['price'] <= 40.0),
+        'in_band_in_size': sum(
+            1 for r in rows
+            if r['in_size_ok'] and r['price'] is not None and r['price'] <= effective_max_price(r.get('category'))
+        ),
+        'price_bands': {
+            'under_50': sum(1 for p in prices if p <= 50.0),
+            'mid_50_120': sum(1 for p in prices if 50.0 < p <= 120.0),
+            'high_120_plus': sum(1 for p in prices if p > 120.0),
+        },
         'median_price': round(float(np.median(prices)), 2) if prices else None,
         'by_source': dict(Counter(r['source'] for r in rows)),
         'by_category': dict(Counter(r['category'] or 'unspecified' for r in rows)),
@@ -400,11 +420,12 @@ def main():
     ap.add_argument('--cohort', default='dec29', help='Cohort name (default: dec29)')
     ap.add_argument('--eval', action='store_true', help='Print evaluation metrics for an existing cohort')
     ap.add_argument('--workers', type=int, default=12)
+    ap.add_argument('--strip-bg', action='store_true', help='Strip backgrounds in memory before embedding (display photos untouched)')
     args = ap.parse_args()
     if args.eval:
         print(json.dumps(evaluate_cohort(args.cohort), indent=2))
     elif args.input:
-        ingest_cohort(Path(args.input), args.cohort, max_workers=args.workers)
+        ingest_cohort(Path(args.input), args.cohort, max_workers=args.workers, strip_bg=args.strip_bg)
     else:
         ap.error('Provide input JSONL path or --eval')
 

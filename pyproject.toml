@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lemon-finder"
+version = "0.2.0"
+description = "Single-user secondhand clothing discovery, visual lens, and studio mannequin workbench."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "certifi>=2024.0.0",
+    "numpy>=1.26.0",
+    "Pillow>=10.0.0",
+    "scikit-learn>=1.4.0",
+    "threadpoolctl>=3.2.0",
+]
+
+[project.optional-dependencies]
+ml = [
+    "huggingface-hub>=0.24.0",
+    "onnxruntime>=1.18.0",
+    "rembg>=2.0.59",
+    "safetensors>=0.4.0",
+    "torch>=2.2.0",
+    "transformers>=4.42.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "discovery_lab"]
+python_files = ["test_*.py"]
