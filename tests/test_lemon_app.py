@@ -80,7 +80,7 @@ def test_demo_feed_bands_nudges_diversity_and_inspo_lens(tmp_path):
 
 
 def test_http_server_endpoints_end_to_end(tmp_path):
-    server, _ = create_server(port=0, demo=True, db_path=tmp_path / 'http.sqlite', demo_dir=tmp_path / 'imgs')
+    server, app = create_server(port=0, demo=True, db_path=tmp_path / 'http.sqlite', demo_dir=tmp_path / 'imgs')
     port = server.server_address[1]
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
@@ -128,6 +128,23 @@ def test_http_server_endpoints_end_to_end(tmp_path):
         )
         click_res = json.loads(urllib.request.urlopen(click_req, timeout=5).read())
         assert click_res['ok'] is True and click_res['session_clicks'] == 1
+
+        peak_req = urllib.request.Request(
+            f'{base}/api/peak_outfits',
+            data=json.dumps({'max_outfits': 3, 'render': False}).encode(),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        peak_res = json.loads(urllib.request.urlopen(peak_req, timeout=5).read())
+        assert peak_res['ok'] is True and len(peak_res['outfits']) >= 2
+        assert any(not o['uses_closet'] for o in peak_res['outfits'])
+
+        # Slot guard prevents stacking two outerwear pieces or two pairs of pants.
+        cand = app.catalog.by_id
+        outers = [it['id'] for it in app.catalog.items if it['category'] == 'outerwear']
+        if len(outers) >= 2:
+            lids, _ = app.providers._enforce_outfit_slots(outers[:2], [], cand)
+            assert len(lids) == 1
     finally:
         server.shutdown()
         server.server_close()

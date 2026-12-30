@@ -27,15 +27,19 @@ async function api(url, opts) {
   return r.json();
 }
 
+let LAST_FEED_IDS = [];
+let PEAK_DATA = null;
+
 function setView(v) {
   VIEW = v;
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
-  ['explore', 'gems', 'blind', 'prospects', 'closet', 'inspo', 'flagged'].forEach(name => {
+  ['explore', 'peak', 'gems', 'blind', 'prospects', 'closet', 'inspo', 'flagged'].forEach(name => {
     document.getElementById('view-' + name).classList.toggle('hidden', name !== v);
   });
   document.getElementById('subbar').classList.toggle('hidden', v !== 'explore');
   if (v !== 'explore') document.getElementById('lensStrip').classList.add('hidden');
   if (v === 'explore') loadFeed();
+  else if (v === 'peak') loadPeakOutfits(false);
   else if (v === 'gems') loadGems();
   else if (v === 'blind') loadBlindQueue();
   else if (v === 'prospects') loadProspects();
@@ -87,6 +91,7 @@ async function loadFeed() {
   if (INSPO_ID) params.set('inspo_id', INSPO_ID);
   if (LENS_ID) params.set('lens_id', LENS_ID);
   const data = await api('/api/feed?' + params);
+  LAST_FEED_IDS = (data.items || []).slice(0, 24).map(it => it.id);
   document.getElementById('navProspects').textContent = data.prospect_count ? `Saved (${data.prospect_count})` : 'Saved';
   document.getElementById('navGems').textContent = data.gems_count ? `Hidden Gems (${data.gems_count})` : 'Hidden Gems';
   document.getElementById('navFlagged').textContent = data.flagged_count ? `Flagged (${data.flagged_count})` : 'Flagged';
@@ -100,6 +105,70 @@ async function loadFeed() {
   el.innerHTML = data.items.length
     ? data.items.map(pinCardHtml).join('')
     : '<p style="color:var(--muted);padding:24px 0">No matches. Try Any $ or clear filters.</p>';
+}
+
+async function loadPeakOutfits(forceRegen = false) {
+  const el = document.getElementById('view-peak');
+  if (PEAK_DATA && !forceRegen) {
+    renderPeakOutfits(PEAK_DATA);
+    return;
+  }
+  const backendSel = document.getElementById('peakBackendSel');
+  const backend = backendSel ? backendSel.value : 'nb_pro';
+  el.innerHTML = `
+    <div class="peak-head">
+      <h2>Peak Outfits</h2>
+      <span style="color:var(--muted);font:14px var(--serif)">Composing 3 peak looks from your current page + closet and rendering full-body on studio mannequins (~15s)...</span>
+    </div>
+    <div class="section-box"><div class="shimmer" style="margin:0 auto"><div class="spinner"></div>Styling and rendering peak looks...</div></div>`;
+  const res = await api('/api/peak_outfits', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ item_ids: LAST_FEED_IDS, max_outfits: 3, render: true, backend }),
+  });
+  PEAK_DATA = res;
+  renderPeakOutfits(res);
+}
+
+function renderPeakOutfits(res) {
+  const el = document.getElementById('view-peak');
+  const outfits = (res && res.outfits) || [];
+  const head = `
+    <div class="peak-head">
+      <h2>Peak Outfits</h2>
+      <span style="color:var(--muted);font:14px var(--serif)">Best full-body looks from the current Explore page + your closet (including all-catalog looks).</span>
+      <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+        <select id="peakBackendSel" class="sub-select">
+          <option value="nb_pro">NB Pro (best lookbook)</option>
+          <option value="bfl_4b">FLUX.2 4B (fast)</option>
+        </select>
+        <button class="restyle-btn" onclick="loadPeakOutfits(true)">Generate new looks</button>
+      </div>
+    </div>`;
+  if (!outfits.length) {
+    el.innerHTML = head + `<div class="section-box"><p style="color:var(--muted)">${esc((res && res.error) || 'No peak outfits generated yet.')}</p></div>`;
+    return;
+  }
+  const cards = outfits.map(o => `
+    <article class="peak-card">
+      <div class="peak-stage">
+        ${o.mannequin_url
+          ? `<img src="${o.mannequin_url}" alt="${esc(o.title)}">`
+          : `<div class="shimmer">${esc(o.render_error || 'Preview unavailable')}</div>`}
+      </div>
+      <div class="peak-body">
+        <div class="peak-title-row">
+          <h3>${esc(o.title)}</h3>
+          <span class="pill ${o.uses_closet ? 'MAYBE' : 'BUY'}">${o.uses_closet ? '+ Closet' : 'All-Catalog'} · ${fmtPrice(o.total_price)}</span>
+        </div>
+        <p style="margin:0;font-size:14px;color:var(--muted)">${esc(o.note)}</p>
+        <div class="peak-pieces">
+          ${o.items.map(it => `<button type="button" class="peak-piece" onclick="openSnapshot(${it.id}, '${esc(it.listing_key)}')"><img src="${it.photo}" alt=""><span><strong>${esc(it.brand || 'Vintage')}</strong> · ${fmtPrice(it.price)}</span></button>`).join('')}
+          ${o.closet_items.map(c => `<div class="peak-piece" style="cursor:default"><img src="${c.photo}" alt=""><span>${esc(c.name.split('(')[0].trim())} · Owned</span></div>`).join('')}
+        </div>
+      </div>
+    </article>`).join('');
+  el.innerHTML = head + `<div class="peak-grid">${cards}</div>`;
 }
 
 async function loadGems() {

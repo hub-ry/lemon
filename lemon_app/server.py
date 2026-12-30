@@ -211,6 +211,18 @@ def make_handler(app: LemonApp):
                     shoe_style=body.get('shoes') or 'black leather lug-sole derbies',
                     backend=body.get('backend') or '',
                 ))
+            if path == '/api/peak_outfits':
+                item_ids = body.get('item_ids') or []
+                if item_ids:
+                    pool = [app.catalog.by_id[int(i)] for i in item_ids if int(i) in app.catalog.by_id]
+                else:
+                    pool = app.feed.query_feed(price_mode='bands', limit=24)['items']
+                return self._json(app.providers.generate_peak_outfits(
+                    pool,
+                    max_outfits=min(4, max(1, int(body.get('max_outfits', 3)))),
+                    render=bool(body.get('render', True)),
+                    backend=body.get('backend') or 'nb_pro',
+                ))
             if path == '/api/cohort_vote':
                 app.store.save_cohort_vote(
                     body.get('cohort_id', ''), body.get('listing_key', ''),

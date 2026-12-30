@@ -351,3 +351,296 @@ class VisionProviders:
             }
         except Exception as exc:
             return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+
+    def generate_multi_item_mannequin(
+        self, item_ids, closet_ids=None, shoe_style='black leather lug-sole derbies', backend='nb_pro',
+    ):
+        """Render a multi-garment Peak Outfit (1-3 catalog listings + 0-2 closet pieces) on the mannequin."""
+        t0 = time.perf_counter()
+        items = [self.catalog.by_id[i] for i in (item_ids or []) if i in self.catalog.by_id][:3]
+        cids = [cid for cid in (closet_ids or []) if cid in self.catalog.closet_by_id][:2]
+        if not items and not cids:
+            return {'ok': False, 'error': 'No valid garments selected'}
+
+        use_bfl = backend in BFL_ENDPOINTS and bool(self.bfl_key)
+        active_backend = f'flux_2_{backend}' if use_bfl else ('nb_pro' if backend == 'nb_pro' else 'gemini_31_lite')
+        key_src = '+'.join(sorted(it['listing_key'] for it in items)) or 'closet_only'
+        m_key = self.mannequin_cache_key(f'peak:{key_src}', cids, backend=active_backend, shoe_style=shoe_style)
+        out_path = self.mannequin_cache / f'{m_key}.png'
+        if out_path.is_file():
+            return {'ok': True, 'mannequin_url': f'/photo/mannequin/{m_key}.png', 'cached': True, 'backend': active_backend, 'seconds': 0.0}
+        if not self.api_key and not use_bfl:
+            return {'ok': False, 'error': 'Offline demo mode: set GEMINI_API_KEY in .env to render mannequin.'}
+
+        parts, bfl_imgs, descs = [], [], []
+        idx = 1
+        slot_map = {
+            'pants': 'BOTTOMS ONLY', 'outerwear': 'OUTERWEAR ONLY',
+            'knits': 'TOP / KNIT ONLY', 'tops': 'SHIRT / TOP ONLY', 'accessories': 'ACCESSORY ONLY',
+        }
+        for it in items:
+            b64 = base64.b64encode(Path(it['path']).read_bytes()).decode('ascii')
+            parts.append({'inlineData': {'mimeType': 'image/jpeg', 'data': b64}})
+            bfl_imgs.append(b64)
+            lbl = slot_map.get(it.get('category'), 'FEATURED GARMENT')
+            descs.append(f"Image {idx} ({lbl}): reproduce exact garment in Image {idx} ({it['brand']} {it['title'][:40]}).")
+            idx += 1
+        for cid in cids:
+            c = self.catalog.closet_by_id[cid]
+            b64 = base64.b64encode(Path(c['path']).read_bytes()).decode('ascii')
+            parts.append({'inlineData': {'mimeType': 'image/jpeg', 'data': b64}})
+            bfl_imgs.append(b64)
+            c_slot = {'bottom': 'BOTTOMS ONLY', 'top': 'BASE TOP ONLY', 'mid': 'TOP ONLY', 'outer': 'OUTERWEAR ONLY'}.get(c.get('slot'), 'CLOSET PIECE')
+            descs.append(f"Image {idx} ({c_slot}): reproduce exact garment in Image {idx} ({c['desc']}).")
+            idx += 1
+
+        figure_desc = self.style_cfg.get('mannequin_figure') or DEFAULT_STYLE_CONFIG['mannequin_figure']
+        prompt = (
+            f"Generate ONE vertical 2:3 portrait full-body editorial studio fashion lookbook photograph of a {figure_desc} "
+            "standing naturally head-to-toe against a minimal warm light-stone studio backdrop (#ebe9e4). "
+            "Dress the figure accurately in ALL of the following real garments (no cutouts, realistic fabric drape and shadows):\n"
+            + '\n'.join(f'- {d}' for d in descs)
+            + f'\n- Footwear: clean {shoe_style}.'
+            + '\nKeep each garment\'s exact color, pattern, and construction independent. '
+            + 'Keep trousers relaxed with clean break over shoes. Full body head-to-shoes visible, zero text or watermarks.'
+        )
+        try:
+            if use_bfl:
+                raw_img = self._call_bfl(prompt, bfl_imgs, width=768, height=1152, endpoint=BFL_ENDPOINTS[backend])
+            else:
+                gemini_model = IMAGE_MODEL_PRO if active_backend == 'nb_pro' else IMAGE_MODEL_FAST
+                parts.append({'text': prompt})
+                payload = {
+                    'contents': [{'role': 'user', 'parts': parts}],
+                    'generationConfig': {'responseModalities': ['IMAGE'], 'imageConfig': {'aspectRatio': '2:3'}},
+                }
+                url = f'https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={self.api_key}'
+                req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), headers={'Content-Type': 'application/json'}, method='POST')
+                with urllib.request.urlopen(req, timeout=120, context=SSL_CTX) as resp:
+                    body = json.loads(resp.read().decode('utf-8'))
+                img_part = next((p for p in body['candidates'][0]['content']['parts'] if 'inlineData' in p), None)
+                if not img_part:
+                    return {'ok': False, 'error': 'Model returned no image'}
+                raw_img = base64.b64decode(img_part['inlineData']['data'])
+            out_path.write_bytes(raw_img)
+            return {
+                'ok': True, 'mannequin_url': f'/photo/mannequin/{m_key}.png',
+                'cached': False, 'backend': active_backend, 'seconds': round(time.perf_counter() - t0, 2),
+            }
+        except Exception as exc:
+            return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+
+    def _enforce_outfit_slots(self, listing_ids, closet_ids, cand_by_id):
+        """Prevent LLM planner from stacking duplicate outerwear, pants, or midlayers."""
+        cat_to_slot = {'outerwear': 'outer', 'pants': 'bottom', 'knits': 'mid', 'tops': 'top', 'accessories': 'acc'}
+        seen_slots, kept_lids, kept_cids = set(), [], []
+        for lid in listing_ids:
+            if lid in kept_lids or lid not in cand_by_id:
+                continue
+            slot = cat_to_slot.get(cand_by_id[lid].get('category'), f'other:{lid}')
+            if slot in seen_slots:
+                continue
+            seen_slots.add(slot)
+            kept_lids.append(lid)
+            if len(kept_lids) >= 3:
+                break
+        for cid in closet_ids:
+            if cid in kept_cids or cid not in self.catalog.closet_by_id:
+                continue
+            slot = self.catalog.closet_by_id[cid].get('slot') or f'closet:{cid}'
+            if slot in seen_slots:
+                continue
+            seen_slots.add(slot)
+            kept_cids.append(cid)
+            if len(kept_cids) >= 2:
+                break
+        return kept_lids, kept_cids
+
+    def _plan_peak_outfits_fallback(self, pool_items, max_outfits=3):
+        """Deterministic offline planner used in --demo mode or when Gemini planning is unavailable."""
+        by_cat = {}
+        for it in pool_items:
+            by_cat.setdefault(it['category'], []).append(it)
+        outers = by_cat.get('outerwear', []) + by_cat.get('knits', [])
+        tops = by_cat.get('tops', []) + by_cat.get('knits', [])
+        pants = by_cat.get('pants', [])
+        accs = by_cat.get('accessories', [])
+        closet_bottoms = [c['id'] for c in self.catalog.closet if c.get('slot') == 'bottom']
+
+        plans = []
+        if outers:
+            lids = [outers[0]['id']] + ([accs[0]['id']] if accs else [])
+            cids = closet_bottoms[:1]
+            plans.append({
+                'title': f"{outers[0]['brand'] or 'Standout'} + Closet",
+                'note': 'Pairs a top standout outer layer with owned relaxed bottoms.',
+                'listing_ids': lids,
+                'closet_ids': cids,
+                'shoes': 'black leather lug-sole derbies',
+            })
+        if len(outers) >= 2 and pants:
+            plans.append({
+                'title': 'All-Catalog Silhouette',
+                'note': '100% catalog combination - zero closet pieces needed.',
+                'listing_ids': [outers[1]['id'], pants[0]['id']],
+                'closet_ids': [],
+                'shoes': 'dark brown suede clogs (Birkenstock Boston style)',
+            })
+        if tops:
+            cids = closet_bottoms[-1:] if closet_bottoms else []
+            lids = [tops[0]['id']]
+            if len(outers) >= 3 and outers[2]['id'] not in lids:
+                lids.insert(0, outers[2]['id'])
+            plans.append({
+                'title': 'Layered Texture Fit',
+                'note': 'Balanced tonal layering across top standout picks.',
+                'listing_ids': lids[:2],
+                'closet_ids': cids,
+                'shoes': 'stealth black technical trail sneakers',
+            })
+        return plans[:max_outfits]
+
+    def generate_peak_outfits(self, pool_items, max_outfits=3, render=True, backend='nb_pro'):
+        """Compose the best full-body outfits from current Explore items + closet and render on mannequin."""
+        import concurrent.futures
+
+        pool = [self.catalog.by_id[it['id']] for it in pool_items if it['id'] in self.catalog.by_id][:24]
+        if not pool:
+            return {'ok': False, 'error': 'No items available to style', 'outfits': []}
+
+        # Include top in-size catalog pants so all-catalog (0 closet piece) outfits can pair bottoms cleanly.
+        pool_ids = {it['id'] for it in pool}
+        extra_pants = sorted(
+            (it for it in self.catalog.items if it['category'] == 'pants' and it['in_size_ok'] and it['id'] not in pool_ids),
+            key=lambda x: -x['taste_score'],
+        )[:5]
+        candidates = pool + extra_pants
+        cand_by_id = {it['id']: it for it in candidates}
+
+        plans = None
+        if self.api_key:
+            cat_lines = [
+                f"- id={it['id']} | {it['category']} | ${it['price'] or '?'} | {it['brand'] or 'Vintage'} | {it['title'][:58]}"
+                for it in candidates
+            ]
+            closet_lines = [
+                f"- closet_id={c['id']} | slot={c.get('slot', '')} | {c['name']} ({c.get('desc', '')[:60]})"
+                for c in self.catalog.closet
+            ]
+            prompt = (
+                f"You are styling {max_outfits} PEAK full-body outfits from the active catalog candidates and user's closet below.\n"
+                "Rules:\n"
+                "1. Every outfit MUST be a complete wearable look (upper body + bottoms, optionally scarf/beanie).\n"
+                "2. At least ONE outfit should combine catalog pieces with owned closet pieces, and at least ONE outfit should be an ALL-CATALOG dream outfit (closet_ids: []) using 0 closet pieces.\n"
+                "3. Never stack two outerwear jackets or put a pullover over a heavyweight hoodie. Keep proportions cohesive.\n"
+                "4. Use ONLY exact integer `listing_ids` and exact string `closet_ids` from the lists below.\n\n"
+                "CATALOG CANDIDATES:\n" + '\n'.join(cat_lines) + "\n\n"
+                "OWNED CLOSET:\n" + ('\n'.join(closet_lines) if closet_lines else '(none)')
+            )
+            payload = {
+                'systemInstruction': {'parts': [{'text': 'Return ONLY valid JSON matching the schema.'}]},
+                'contents': [{'role': 'user', 'parts': [{'text': prompt}]}],
+                'generationConfig': {
+                    'responseMimeType': 'application/json',
+                    'responseSchema': {
+                        'type': 'OBJECT',
+                        'properties': {
+                            'outfits': {
+                                'type': 'ARRAY',
+                                'items': {
+                                    'type': 'OBJECT',
+                                    'properties': {
+                                        'title': {'type': 'STRING'},
+                                        'note': {'type': 'STRING'},
+                                        'listing_ids': {'type': 'ARRAY', 'items': {'type': 'INTEGER'}},
+                                        'closet_ids': {'type': 'ARRAY', 'items': {'type': 'STRING'}},
+                                        'shoes': {'type': 'STRING'},
+                                    },
+                                    'required': ['title', 'note', 'listing_ids', 'closet_ids', 'shoes'],
+                                },
+                            },
+                        },
+                        'required': ['outfits'],
+                    },
+                    'temperature': 0.35,
+                },
+            }
+            url = f'https://generativelanguage.googleapis.com/v1beta/models/{TEXT_MODEL}:generateContent?key={self.api_key}'
+            req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), headers={'Content-Type': 'application/json'}, method='POST')
+            try:
+                with urllib.request.urlopen(req, timeout=45, context=SSL_CTX) as resp:
+                    body = json.loads(resp.read().decode('utf-8'))
+                raw_plans = json.loads(body['candidates'][0]['content']['parts'][0]['text']).get('outfits') or []
+                cleaned = []
+                for p in raw_plans[:max_outfits]:
+                    lids, cids = self._enforce_outfit_slots(
+                        [int(x) for x in (p.get('listing_ids') or []) if int(x) in cand_by_id],
+                        [c for c in (p.get('closet_ids') or []) if c in self.catalog.closet_by_id],
+                        cand_by_id,
+                    )
+                    # Guarantee bottoms so every full-body Peak Outfit is wearable head-to-toe.
+                    has_bottom = any(cand_by_id[i].get('category') == 'pants' for i in lids) or any(
+                        self.catalog.closet_by_id[c].get('slot') == 'bottom' for c in cids
+                    )
+                    if not has_bottom:
+                        if not cids and extra_pants:
+                            lids = (lids[:2] + [extra_pants[0]['id']])[:3]
+                        elif self.catalog.closet:
+                            b_id = next((c['id'] for c in self.catalog.closet if c.get('slot') == 'bottom'), None)
+                            if b_id:
+                                cids = (cids[:1] + [b_id])[:2]
+                    if lids:
+                        cleaned.append({
+                            'title': p.get('title') or 'Peak Outfit',
+                            'note': p.get('note') or '',
+                            'listing_ids': lids,
+                            'closet_ids': cids,
+                            'shoes': p.get('shoes') or 'black leather lug-sole derbies',
+                        })
+                if cleaned:
+                    plans = cleaned
+            except Exception:
+                plans = None
+
+        if not plans:
+            plans = self._plan_peak_outfits_fallback(candidates, max_outfits=max_outfits)
+
+        def build_card(p):
+            items_meta = []
+            total_price = 0.0
+            for lid in p['listing_ids']:
+                it = cand_by_id[lid]
+                if it.get('price') is not None:
+                    total_price += float(it['price'])
+                items_meta.append({
+                    'id': it['id'], 'listing_key': it['listing_key'], 'title': it['title'],
+                    'brand': it['brand'], 'price': it['price'], 'size': it['size'],
+                    'photo': it['photo'], 'url': it['url'], 'kind': 'listing',
+                })
+            closet_meta = []
+            for cid in p['closet_ids']:
+                c = self.catalog.closet_by_id[cid]
+                closet_meta.append({'id': c['id'], 'name': c['name'], 'photo': c['photo'], 'kind': 'closet'})
+
+            render_res = {'ok': False, 'mannequin_url': None, 'backend': backend}
+            if render:
+                render_res = self.generate_multi_item_mannequin(
+                    p['listing_ids'], closet_ids=p['closet_ids'], shoe_style=p['shoes'], backend=backend,
+                )
+            return {
+                'title': p['title'],
+                'note': p['note'],
+                'shoes': p['shoes'],
+                'uses_closet': bool(closet_meta),
+                'total_price': round(total_price, 2),
+                'items': items_meta,
+                'closet_items': closet_meta,
+                'mannequin_url': render_res.get('mannequin_url'),
+                'mannequin_backend': render_res.get('backend'),
+                'render_error': None if render_res.get('ok') else render_res.get('error'),
+            }
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(plans))) as pool_exec:
+            outfits = list(pool_exec.map(build_card, plans))
+        return {'ok': True, 'outfits': outfits}
+
