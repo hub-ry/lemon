@@ -70,3 +70,21 @@ def test_evaluate_cohort_metrics(tmp_path, monkeypatch):
     assert res['models']['siglip']['auc'] == 1.0
     assert res['models']['moda']['auc'] == 1.0
     assert res['arm_precision']['moda']['n'] == 6
+
+
+def test_stage0_catches_title_inseam_when_size_is_bare_waist():
+    from expert import deterministic_reject_reason
+    # Bare W34 size must not hide a 30" inseam stated in the listing title
+    assert deterministic_reject_reason({
+        'price': 20.0,
+        'brand': 'Kenneth Cole Reaction',
+        'title': 'Kenneth Cole Y2K Baggy Jeans Mens 34 x 30',
+        'size': 'W34',
+    }) == 'short_inseam'
+    assert deterministic_reject_reason({
+        'price': 28.0,
+        'brand': 'Pendleton',
+        'title': 'Charcoal Pleated Wool Trousers Mens 34 x 34',
+        'size': 'W34',
+    }) is None
+

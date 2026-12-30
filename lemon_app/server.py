@@ -639,17 +639,17 @@ class LemonState:
         }.get(category, 'Outfits')
 
     def suggest_closet_pairings(self, item):
-        """Pick 2 complementary real closet items to wear with this listing."""
+        """Pick complementary real closet items without loud patterns that bleed into the featured piece."""
         cat = item['category']
         title_l = (item['title'] or '').lower()
         is_olive = any(w in title_l for w in ('olive', 'green', 'moss', 'sage', 'khaki'))
         if cat == 'pants':
-            return ['yzy_zipup', 'duluth_henley']
+            return ['charcoal_snap'] if 'charcoal_snap' in self.closet_by_id else ['duluth_henley']
         if cat == 'outerwear':
             return ['duluth_henley', 'tech_black_pants' if is_olive else 'tech_olive_pants']
         if cat in ('knits', 'tops'):
             return ['tech_black_pants' if is_olive else 'tech_olive_pants']
-        return ['yzy_zipup', 'tech_black_pants']
+        return ['charcoal_snap', 'tech_black_pants']
 
     def get_or_build_snapshot(self, item_id):
         it = self.by_id[item_id]
@@ -756,7 +756,7 @@ class LemonState:
             }
 
     def _mannequin_key(self, listing_key, closet_ids):
-        raw = f"{listing_key or 'closet_only'}|{'+'.join(sorted(closet_ids))}"
+        raw = f"v4|{listing_key or 'closet_only'}|{'+'.join(sorted(closet_ids))}"
         return hashlib.sha256(raw.encode()).hexdigest()[:18]
 
     def generate_mannequin(self, item_id=None, closet_ids=None, shoe_style='black leather lug-sole derbies'):
@@ -774,25 +774,29 @@ class LemonState:
         descriptions = []
         idx = 1
         if it is not None:
+            slot_lbl = {'pants': 'BOTTOMS ONLY', 'outerwear': 'OUTERWEAR ONLY', 'knits': 'TOP ONLY', 'tops': 'TOP ONLY', 'accessories': 'ACCESSORY ONLY'}.get(it.get('category'), 'FEATURED GARMENT')
             parts.append({'inlineData': {'mimeType': 'image/jpeg', 'data': base64.b64encode(Path(it['path']).read_bytes()).decode('ascii')}})
-            descriptions.append(f"Image {idx} (FEATURED PIECE - must be clearly visible and faithful to photo): {it['title']} ({it['brand']}).")
+            # Omit seller SEO title spam so words like "Utility/Grunge" don't override the actual photo
+            descriptions.append(f"Image {idx} ({slot_lbl}): reproduce the exact garment photographed in Image {idx} - exact color, wash, pockets, and seam lines.")
             idx += 1
         for cid in closet_ids:
             c = self.closet_by_id[cid]
+            c_slot = {'bottom': 'BOTTOMS ONLY', 'top': 'BASE TOP ONLY', 'mid': 'TOP ONLY', 'outer': 'OUTERWEAR ONLY'}.get(c.get('slot'), 'CLOSET PIECE')
             parts.append({'inlineData': {'mimeType': 'image/jpeg', 'data': base64.b64encode(Path(c['path']).read_bytes()).decode('ascii')}})
-            descriptions.append(f"Image {idx} (CLOSET PIECE): {c['desc']}.")
+            descriptions.append(f"Image {idx} ({c_slot}): reproduce the exact garment photographed in Image {idx} ({c['desc']}).")
             idx += 1
 
         figure_desc = self.style_cfg.get('mannequin_figure') or DEFAULT_STYLE_CONFIG['mannequin_figure']
         prompt = (
-            f"Generate ONE clean full-body editorial studio fashion lookbook photograph of a {figure_desc} "
+            f"Generate ONE vertical 3:4 portrait full-body editorial studio fashion lookbook photograph of a {figure_desc} "
             "standing naturally head-to-toe against a minimal "
             "warm light-stone studio backdrop (#ebe9e4). Dress the figure accurately in ALL of the following real garments "
-            "(faithful colors, wash, textures, and relaxed/loose proportions - no cutouts, realistic fabric drape and shadows):\n"
+            "(no cutouts, realistic fabric drape and shadows):\n"
             + "\n".join(f"- {d}" for d in descriptions)
             + f"\n- Footwear: clean {shoe_style}."
-            + "\nIf no base tee is listed under an open jacket/hoodie, layer a plain heavyweight white tee underneath. "
-            + "Keep trousers genuinely loose and wide with clean break over the shoes. Clean catalog lighting, full body from head to shoes, zero text or watermarks."
+            + "\nEach reference image controls ONLY its own garment slot - keep each piece's exact color, pattern, and seam construction independent of the other pieces. "
+            + "If an outer jacket or zip hoodie is open with no base tee specified, layer a plain heavyweight white tee underneath. "
+            + "Keep trousers relaxed and loose with clean break over the shoes. Clean catalog lighting, vertical portrait framing, full body from head to shoes, zero text or watermarks."
         )
         parts.append({'text': prompt})
 

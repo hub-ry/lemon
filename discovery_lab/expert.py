@@ -58,21 +58,32 @@ def deterministic_reject_reason(item, max_price=40.0):
     if not norm_size and TITLE_SMALL_RE.search(title):
         return 'wrong_size'
 
-    # Reject obvious wrong waist or short inseam when explicitly stated
+    # Parse waist & inseam from BOTH size and title so bare "W34" doesn't hide "34 x 30" in title
     m_size = re.match(r'^\s*W?\s*(\d{2})(?:\s*x\s*(\d{2}))?\s*"?\s*$', size, re.I)
-    m_title = re.search(r'\bW\s*(\d{2})\b|\b(\d{2})\s*x\s*(\d{2})\b', title, re.I)
-    m = m_size or m_title
-    if m:
-        if m_size:
-            w = int(m_size.group(1))
-            inseam = int(m_size.group(2)) if m_size.group(2) else None
-        else:
-            w = int(m_title.group(1) or m_title.group(2))
-            inseam = int(m_title.group(3)) if m_title.group(3) else None
-        if w < 33 or w > 36:
-            return 'wrong_waist'
-        if inseam is not None and inseam < 32:
-            return 'short_inseam'
+    m_title_pair = re.search(r'\b(\d{2})\s*x\s*(\d{2})\b', title, re.I)
+    m_title_w = re.search(r'\bW\s*(\d{2})\b', title, re.I)
+    m_title_l = re.search(r'\b(?:L|inseam)\s*[:=]?\s*(\d{2})\b', title, re.I)
+
+    w = None
+    inseam = None
+    if m_size:
+        w = int(m_size.group(1))
+        if m_size.group(2):
+            inseam = int(m_size.group(2))
+    if m_title_pair:
+        if w is None:
+            w = int(m_title_pair.group(1))
+        if inseam is None:
+            inseam = int(m_title_pair.group(2))
+    if w is None and m_title_w:
+        w = int(m_title_w.group(1))
+    if inseam is None and m_title_l:
+        inseam = int(m_title_l.group(1))
+
+    if w is not None and (w < 33 or w > 36):
+        return 'wrong_waist'
+    if inseam is not None and inseam < 32:
+        return 'short_inseam'
 
     return None
 
