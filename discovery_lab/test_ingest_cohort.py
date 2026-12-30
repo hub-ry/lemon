@@ -1,0 +1,72 @@
+"""Unit tests for fresh-cohort ingestion and frozen blind evaluation."""
+import json
+import sqlite3
+
+import numpy as np
+
+import ingest_cohort as ic
+
+
+def test_load_raw_records_formats(tmp_path):
+    p_jsonl = tmp_path / 'a.jsonl'
+    p_jsonl.write_text('{"url":"https://vinted.com/items/1","image_url":"https://i/1.jpg"}\n{"url":"https://vinted.com/items/2","image_url":"https://i/2.jpg"}\n')
+    assert len(ic.load_raw_records(p_jsonl)) == 2
+
+    p_arr = tmp_path / 'b.json'
+    p_arr.write_text(json.dumps([{'url': 'https://depop.com/products/x', 'image_url': 'https://i/x.jpg'}]))
+    assert len(ic.load_raw_records(p_arr)) == 1
+
+    p_wrap = tmp_path / 'c.json'
+    p_wrap.write_text(json.dumps({'listings': [{'url': 'https://ebay.com/itm/9', 'image_url': 'https://i/9.jpg'}]}))
+    assert len(ic.load_raw_records(p_wrap)) == 1
+
+
+def test_normalize_record_filters_sold_and_parses_price():
+    assert ic.normalize_record({'is_sold': True, 'url': 'https://vinted.com/1', 'image_url': 'https://i/1.jpg'}) is None
+    assert ic.normalize_record({'url': 'https://vinted.com/1'}) is None
+
+    rec = ic.normalize_record({
+        'url': 'https://www.vinted.com/items/12345-wool-pants',
+        'title': 'Vintage Charcoal Pleated Wool Trousers 34x34',
+        'brand': 'Pendleton',
+        'price': '$28.50',
+        'size': '34x34',
+        'image_urls': ['https://img.example/1.jpg', 'https://img.example/2.jpg'],
+    })
+    assert rec is not None
+    assert rec['source'] == 'vinted'
+    assert rec['price'] == 28.5
+    assert rec['image_url'] == 'https://img.example/1.jpg'
+    assert rec['listing_key'].startswith('vinted:')
+
+
+def test_evaluate_cohort_metrics(tmp_path, monkeypatch):
+    monkeypatch.setattr(ic, 'COHORTS_DIR', tmp_path)
+    cdir = tmp_path / 'test_cohort'
+    cdir.mkdir()
+    rows = []
+    for i in range(12):
+        # First 6 items are true positives with high moda/siglip scores
+        rows.append({
+            'listing_key': f'vinted:{i}',
+            'frozen_siglip': float(12 - i),
+            'frozen_moda': float(12 - i) + (0.5 if i < 6 else -0.5),
+            'frozen_combo': float(12 - i),
+        })
+    np.savez_compressed(cdir / 'cohort.npz', rows=json.dumps(rows), siglip=np.zeros((12, 4)), moda=np.zeros((12, 4)))
+
+    db_path = tmp_path / 'votes.sqlite'
+    with sqlite3.connect(str(db_path)) as db:
+        db.execute('CREATE TABLE cohort_votes (cohort_id TEXT, listing_key TEXT, label INTEGER, arm TEXT, voted_at TEXT)')
+        for i in range(12):
+            lbl = 1 if i < 6 else -1
+            arm = 'moda' if i % 2 == 0 else 'siglip'
+            db.execute('INSERT INTO cohort_votes VALUES (?,?,?,?,?)', ('test_cohort', f'vinted:{i}', lbl, arm, '2026-12-29T00:00:00Z'))
+
+    res = ic.evaluate_cohort('test_cohort', db_path=db_path)
+    assert res['rated'] == 12
+    assert res['likes'] == 6
+    assert res['base_rate'] == 0.5
+    assert res['models']['siglip']['auc'] == 1.0
+    assert res['models']['moda']['auc'] == 1.0
+    assert res['arm_precision']['moda']['n'] == 6

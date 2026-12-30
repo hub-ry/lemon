@@ -372,11 +372,12 @@
 
   <nav class="nav-pills">
     <button class="nav-btn active" data-view="explore">Explore</button>
+    <button class="nav-btn" data-view="blind" id="navBlind">Blind Eval</button>
     <button class="nav-btn" data-view="prospects" id="navProspects">Prospects</button>
     <button class="nav-btn" data-view="closet">Closet &amp; Taste</button>
     <button class="nav-btn" data-view="inspo">Inspo (52)</button>
     <button class="nav-btn" data-view="flagged" id="navFlagged">Flagged</button>
-    <a class="nav-btn" href="/architecture" style="text-decoration:none">Architecture ↗</a>
+    <a class="nav-btn" href="/architecture">Architecture ↗</a>
   </nav>
 
   <form class="preface-form" id="prefaceForm">
@@ -403,6 +404,11 @@
   <button class="chip" data-preset="tops">Button-Downs &amp; Tees</button>
   <button class="chip" data-preset="accessories">Scarves &amp; Hats</button>
   <span id="seedBadge"></span>
+  <select id="cohortSel" title="Inventory source" style="border:1px solid #ada596;background:var(--paper);border-radius:2px;padding:3px 7px;font:14px var(--serif)">
+    <option value="all">All inventory</option>
+    <option value="fresh">Fresh scraped only</option>
+    <option value="archive">Dec 19-23 archive</option>
+  </select>
   <label class="fit-toggle">
     <input type="checkbox" id="strictFit" checked>
     6'3" / 34x34 / L-XL filter
@@ -412,6 +418,7 @@
 
 <main>
   <div id="view-explore" class="masonry"></div>
+  <div id="view-blind" class="hidden"></div>
   <div id="view-prospects" class="hidden"></div>
   <div id="view-closet" class="hidden"></div>
   <div id="view-inspo" class="masonry hidden"></div>
@@ -482,6 +489,10 @@ let CLOSET_DATA = null;
 let CURRENT_SNAP = null;
 let MODAL_CLOSET_IDS = [];
 let STUDIO_IDS = ['yzy_zipup', 'tech_black_pants'];
+let BLIND_QUEUE = [];
+let BLIND_COHORT = '';
+let BLIND_RATED = 0;
+let BLIND_REMAINING = 0;
 
 function allBoardNames() {
   const names = [...THREADS.map(t => t.name), ...BASE_BOARDS];
@@ -505,13 +516,14 @@ async function api(url, opts) {
 function setView(v) {
   VIEW = v;
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
-  ['explore', 'prospects', 'closet', 'inspo', 'flagged'].forEach(name => {
+  ['explore', 'blind', 'prospects', 'closet', 'inspo', 'flagged'].forEach(name => {
     document.getElementById('view-' + name).classList.toggle('hidden', name !== v);
   });
   document.getElementById('subbar').classList.toggle('hidden', v !== 'explore');
   document.getElementById('threadBar').classList.toggle('hidden', v !== 'explore');
   document.getElementById('threadNote').classList.toggle('hidden', v !== 'explore' || ACTIVE_THREAD === 'all');
   if (v === 'explore') loadFeed();
+  else if (v === 'blind') loadBlindQueue();
   else if (v === 'prospects') loadProspects();
   else if (v === 'closet') loadCloset();
   else if (v === 'inspo') loadInspo();
@@ -603,11 +615,13 @@ async function loadFeed() {
   const q = document.getElementById('prefaceInput').value.trim();
   const maxP = document.getElementById('maxPriceSel').value;
   const strict = document.getElementById('strictFit').checked ? '1' : '0';
-  const params = new URLSearchParams({ q, category: CATEGORY, max_price: maxP, strict_fit: strict, thread: ACTIVE_THREAD });
+  const cohort = document.getElementById('cohortSel').value;
+  const params = new URLSearchParams({ q, category: CATEGORY, max_price: maxP, strict_fit: strict, thread: ACTIVE_THREAD, cohort });
   if (SEED_ID !== null) params.set('seed_id', String(SEED_ID));
   const data = await api('/api/feed?' + params);
   document.getElementById('navProspects').textContent = data.prospect_count ? `Prospects (${data.prospect_count})` : 'Prospects';
   document.getElementById('navFlagged').textContent = data.flagged_count ? `Flagged (${data.flagged_count})` : 'Flagged';
+  document.getElementById('navBlind').textContent = data.fresh_count ? `Blind Eval (${data.fresh_count})` : 'Blind Eval';
   document.getElementById('feedMeta').textContent = `${data.total} matches`;
   document.getElementById('seedBadge').innerHTML = data.seed
     ? `<button class="chip seed-chip" onclick="SEED_ID=null;loadFeed()">Similar to: ${esc(data.seed.slice(0,26))} ×</button>`
@@ -904,7 +918,141 @@ async function unflagPin(key) {
   loadFlagged();
 }
 
+async function reloadCohorts() {
+  await api('/api/cohort/reload', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+  if (VIEW === 'blind') loadBlindQueue();
+  else loadFeed();
+}
+
+async function loadBlindQueue() {
+  const data = await api('/api/blind_queue');
+  BLIND_COHORT = data.cohort_id || '';
+  BLIND_QUEUE = data.items || [];
+  BLIND_RATED = data.rated || 0;
+  BLIND_REMAINING = data.remaining || 0;
+  renderBlindCard();
+}
+
+function renderBlindCard() {
+  const root = document.getElementById('view-blind');
+  if (!BLIND_COHORT) {
+    root.innerHTML = `
+      <div class="section-box" style="max-width:760px">
+        <h2>Fresh Cohort &amp; Blind Evaluation</h2>
+        <p style="margin:6px 0 12px;color:var(--muted)">No fresh cohort ingested yet. Once Grokbot saves listings to <code>.cache/fresh_cohort_dec29.jsonl</code>, run:</p>
+        <pre style="background:var(--paper);border:1px solid var(--rule);padding:10px 12px;font:13px var(--mono);overflow:auto">cd discovery_lab &amp;&amp; /usr/local/bin/python3 ingest_cohort.py ../.cache/fresh_cohort_dec29.jsonl --cohort dec29</pre>
+        <button class="restyle-btn" style="margin-top:10px" onclick="reloadCohorts()">Reload cohorts</button>
+      </div>`;
+    return;
+  }
+  const it = BLIND_QUEUE[0];
+  if (!it) {
+    root.innerHTML = `
+      <div class="section-box" style="max-width:760px">
+        <h2>Blind Eval complete for cohort <code>${esc(BLIND_COHORT)}</code></h2>
+        <p style="color:var(--muted)">You rated <strong>${BLIND_RATED}</strong> fresh items. Open metrics below to inspect frozen model performance.</p>
+        <div style="display:flex;gap:10px;margin-top:10px">
+          <button class="restyle-btn" onclick="showBlindMetrics()">Show frozen metrics</button>
+          <button class="c-chip" onclick="reloadCohorts()">Reload cohorts</button>
+        </div>
+        <div id="blindMetricsBox" style="margin-top:14px"></div>
+      </div>`;
+    return;
+  }
+  root.innerHTML = `
+    <div class="section-box" style="max-width:980px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;border-bottom:1px solid var(--rule);padding-bottom:10px;margin-bottom:16px">
+        <div>
+          <h2 style="margin:0">Blind Eval · cohort <code>${esc(BLIND_COHORT)}</code></h2>
+          <div style="color:var(--muted);font-size:14px">Model scores and arms are hidden while rating. Keys: <code>L</code> Like · <code>P</code> Pass · <code>S</code> Like + Prospect · <code>M</code> Mannequin</div>
+        </div>
+        <div style="font:13px var(--mono);color:var(--muted)">${BLIND_RATED} rated · ${BLIND_REMAINING} left</div>
+      </div>
+      <div style="display:grid;grid-template-columns:minmax(260px,420px) 1fr;gap:26px;align-items:start">
+        <div style="border:1px solid var(--rule);background:var(--paper)">
+          <img src="${it.photo}" alt="" style="width:100%;max-height:540px;object-fit:contain;display:block">
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <h3 style="margin:0;font:bold 22px/1.25 var(--serif)">${esc(it.title || it.brand || 'Untitled listing')}</h3>
+          <div style="font:14px var(--mono);color:var(--muted)">${esc(it.brand || 'Unbranded')} · ${fmtPrice(it.price)} · Size ${esc(it.size || '?')} · ${esc(it.source)}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px">
+            <button class="restyle-btn" style="background:var(--buy-ink);border-color:var(--buy-ink);padding:8px 18px" onclick="voteBlind(1, false)">Like (L)</button>
+            <button class="prospect-btn" style="padding:8px 18px" onclick="voteBlind(1, true)">Like + Prospect (S)</button>
+            <button class="c-chip" style="padding:8px 18px" onclick="voteBlind(-1, false)">Pass (P)</button>
+            <button class="c-chip" style="padding:8px 14px" onclick="openSnapshot(${it.id})">6'3" Mannequin (M)</button>
+          </div>
+          ${it.url ? `<div style="margin-top:4px"><a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open original ${esc(it.source)} listing ↗</a></div>` : ''}
+          <div style="border-top:1px solid var(--rule);padding-top:12px;margin-top:16px">
+            <button class="c-chip" onclick="showBlindMetrics()">Peek frozen cohort metrics</button>
+            <div id="blindMetricsBox" style="margin-top:10px"></div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function voteBlind(label, alsoProspect) {
+  const it = BLIND_QUEUE[0];
+  if (!it) return;
+  BLIND_QUEUE.shift();
+  BLIND_RATED += 1;
+  BLIND_REMAINING = Math.max(0, BLIND_REMAINING - 1);
+  renderBlindCard();
+  await api('/api/cohort_vote', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      cohort_id: it.cohort_id,
+      listing_key: it.listing_key,
+      label,
+      arm: it.arm,
+      prospect_board: alsoProspect ? 'Outfits' : '',
+    }),
+  });
+  if (BLIND_QUEUE.length === 0 && BLIND_REMAINING > 0) loadBlindQueue();
+}
+
+async function showBlindMetrics() {
+  const box = document.getElementById('blindMetricsBox');
+  if (!box) return;
+  box.innerHTML = '<div style="color:var(--muted)">Computing frozen cohort metrics...</div>';
+  const m = await api('/api/cohort_metrics?cohort=' + encodeURIComponent(BLIND_COHORT));
+  if (m.status) {
+    box.innerHTML = `<div style="font:13.5px var(--mono);color:var(--muted)">${esc(m.status)} (${m.rated || 0} rated so far)</div>`;
+    return;
+  }
+  const rows = Object.entries(m.models || {}).map(([name, s]) =>
+    `<tr><td><strong>${esc(name)}</strong></td><td>${s.auc}</td><td>${s.ap}</td><td>${s.ndcg20}</td></tr>`
+  ).join('');
+  const arms = Object.entries(m.arm_precision || {}).map(([a, s]) =>
+    `${esc(a)}: ${s.likes}/${s.n} (${(s.rate * 100).toFixed(1)}%)`
+  ).join(' · ');
+  const ci = m.moda_vs_siglip_ci ? `MODA - SigLIP AUC Δ: ${m.moda_vs_siglip_ci.auc_delta[0]} (95% CI [${m.moda_vs_siglip_ci.auc_delta[1]}, ${m.moda_vs_siglip_ci.auc_delta[2]}])` : '';
+  box.innerHTML = `
+    <div style="font:13.5px var(--mono);background:var(--paper);border:1px solid var(--rule);padding:10px 12px">
+      <div>n=${m.rated} · likes=${m.likes} · base rate=${(m.base_rate * 100).toFixed(1)}%</div>
+      <table style="width:100%;border-collapse:collapse;margin:8px 0;text-align:left">
+        <thead><tr><th>Model</th><th>ROC-AUC</th><th>AP</th><th>NDCG@20</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      ${ci ? `<div style="margin-bottom:6px">${esc(ci)}</div>` : ''}
+      <div>Blind arm hit rates: ${arms}</div>
+    </div>`;
+}
+
+document.addEventListener('keydown', e => {
+  if (VIEW !== 'blind') return;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target || {}).tagName)) return;
+  if (document.getElementById('snapModal').open) return;
+  const k = (e.key || '').toLowerCase();
+  if (k === 'l') voteBlind(1, false);
+  else if (k === 'p') voteBlind(-1, false);
+  else if (k === 's') voteBlind(1, true);
+  else if (k === 'm' && BLIND_QUEUE[0]) openSnapshot(BLIND_QUEUE[0].id);
+});
+
 /* Wire Controls */
+document.getElementById('cohortSel').addEventListener('change', () => { if (VIEW === 'explore') loadFeed(); });
 document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
 document.getElementById('restyleBtn').addEventListener('click', renderMannequinNow);
 

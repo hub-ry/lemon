@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / 'discovery_lab'))
 
 from expert import SYSTEM_PROMPT, deterministic_reject_reason, load_api_key  # noqa: E402
 from extract import OUT  # noqa: E402
+from ingest_cohort import COHORTS_DIR, evaluate_cohort  # noqa: E402
 from policy import fit  # noqa: E402
 
 STATIC_DIR = Path(__file__).resolve().parent / 'static'
@@ -184,6 +185,16 @@ class LemonState:
                     created_at TEXT NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS cohort_votes (
+                    cohort_id TEXT NOT NULL,
+                    listing_key TEXT NOT NULL,
+                    label INTEGER NOT NULL,
+                    arm TEXT NOT NULL DEFAULT '',
+                    voted_at TEXT NOT NULL,
+                    PRIMARY KEY (cohort_id, listing_key)
+                )
+            """)
             # Seed starter personality threads only if table is empty
             if db.execute('SELECT count(*) FROM threads').fetchone()[0] == 0:
                 now = utc_now()
@@ -238,7 +249,7 @@ class LemonState:
         self.items = []
         self.by_id = {}
         self.by_key = {}
-        self.vectors = combo
+        vector_blocks = [combo]
         for i, r in enumerate(rows):
             lk = r['listing_key']
             m = meta.get(lk, {})
@@ -253,6 +264,8 @@ class LemonState:
                 'id': i,
                 'listing_key': lk,
                 'source': 'depop' if lk.startswith('depop:') else 'vinted',
+                'cohort': 'archive',
+                'is_fresh': False,
                 'title': r.get('title') or '',
                 'brand': r.get('brand') or '',
                 'size': size,
@@ -271,6 +284,68 @@ class LemonState:
             self.items.append(item)
             self.by_id[i] = item
             self.by_key[lk] = item
+
+        # Append any ingested fresh cohorts (unrated, point-in-time frozen scores)
+        self.cohorts = []
+        if COHORTS_DIR.is_dir():
+            for cdir in sorted(COHORTS_DIR.iterdir()):
+                npz_path = cdir / 'cohort.npz'
+                if not cdir.is_dir() or not npz_path.is_file():
+                    continue
+                cid = cdir.name
+                cnpz = np.load(npz_path)
+                crows = json.loads(str(cnpz['rows']))
+                c_sig = normalize(cnpz['siglip'])
+                c_mod = normalize(cnpz['moda'])
+                c_cmb = normalize(np.hstack([c_sig, c_mod]))
+                keep_idx = []
+                added = 0
+                for j, cr in enumerate(crows):
+                    lk = cr['listing_key']
+                    if lk in self.by_key:
+                        continue
+                    idx = len(self.items)
+                    keep_idx.append(j)
+                    cat = cr.get('category') or infer_category(cr.get('title', ''))
+                    item = {
+                        'id': idx,
+                        'listing_key': lk,
+                        'source': cr.get('source') or 'web',
+                        'cohort': cid,
+                        'is_fresh': True,
+                        'title': cr.get('title') or '',
+                        'brand': cr.get('brand') or '',
+                        'size': cr.get('size') or '',
+                        'price': float(cr['price']) if cr.get('price') is not None else None,
+                        'category': cat,
+                        'url': cr.get('url') or '',
+                        'path': cr['path'],
+                        'photo': f'/photo/item/{idx}',
+                        'taste_score': round(float(cr.get('frozen_combo', 0.0)), 4),
+                        'frozen_siglip': float(cr.get('frozen_siglip', 0.0)),
+                        'frozen_moda': float(cr.get('frozen_moda', 0.0)),
+                        'frozen_combo': float(cr.get('frozen_combo', 0.0)),
+                        'past_vote': None,
+                        'in_size_ok': bool(cr.get('in_size_ok', True)),
+                        'reject_reason': cr.get('reject_reason'),
+                        'expert': expert_map.get(lk),
+                        'auth': self.auth_map.get(lk),
+                    }
+                    self.items.append(item)
+                    self.by_id[idx] = item
+                    self.by_key[lk] = item
+                    added += 1
+                if keep_idx:
+                    vector_blocks.append(c_cmb[keep_idx])
+                    manifest_p = cdir / 'manifest.json'
+                    mdata = json.loads(manifest_p.read_text()) if manifest_p.exists() else {}
+                    self.cohorts.append({
+                        'cohort_id': cid,
+                        'count': added,
+                        'in_size_ok': mdata.get('in_size_ok', added),
+                        'frozen_at': mdata.get('frozen_at', ''),
+                    })
+        self.vectors = np.vstack(vector_blocks)
 
         # Index inspo photos
         self.inspo = []
@@ -380,7 +455,102 @@ class LemonState:
             self.by_key[listing_key]['auth'] = self.auth_map[listing_key]
         (OUT / 'photo_authenticity.json').write_text(json.dumps(self.auth_map, indent=2))
 
-    def query_feed(self, q='', category='', max_price=None, strict_fit=True, seed_id=None, board='', thread='', limit=80):
+    def reload_catalog(self):
+        with self.lock:
+            self._load_catalog()
+        return {'ok': True, 'total_items': len(self.items), 'cohorts': self.cohorts}
+
+    def get_cohort_votes_map(self, cohort_id):
+        with sqlite3.connect(str(DB_PATH)) as db:
+            rows = db.execute(
+                'SELECT listing_key, label, arm FROM cohort_votes WHERE cohort_id = ?',
+                (cohort_id,),
+            ).fetchall()
+        return {r[0]: {'label': int(r[1]), 'arm': r[2]} for r in rows}
+
+    def save_cohort_vote(self, cohort_id, listing_key, label, arm='', prospect_board=''):
+        lbl = 1 if int(label) > 0 else -1
+        with sqlite3.connect(str(DB_PATH)) as db:
+            db.execute(
+                'INSERT OR REPLACE INTO cohort_votes(cohort_id, listing_key, label, arm, voted_at) VALUES (?,?,?,?,?)',
+                (cohort_id, listing_key, lbl, arm or '', utc_now()),
+            )
+        if lbl == 1 and prospect_board:
+            self.save_prospect(listing_key, board=prospect_board)
+
+    def get_blind_queue(self, cohort_id='', max_price=45.0, limit=60):
+        """Interleave unrated fresh items across siglip / moda / combo / random arms blindly."""
+        if not self.cohorts:
+            return {'cohort_id': '', 'cohorts': [], 'rated': 0, 'remaining': 0, 'items': []}
+        cid = cohort_id or self.cohorts[-1]['cohort_id']
+        voted = self.get_cohort_votes_map(cid)
+        pool = [
+            it for it in self.items
+            if it.get('cohort') == cid
+            and it['listing_key'] not in voted
+            and it['in_size_ok']
+            and not (it.get('auth') and it['auth'].get('label') in ('AI_GENERATED', 'STOCK_DROPSHIP'))
+            and (max_price is None or (it['price'] is not None and it['price'] <= max_price))
+        ]
+        # Fall back to any price if budget slice is exhausted
+        if not pool and max_price is not None:
+            pool = [it for it in self.items if it.get('cohort') == cid and it['listing_key'] not in voted and it['in_size_ok']]
+
+        by_sig = sorted(pool, key=lambda x: -x.get('frozen_siglip', 0.0))
+        by_mod = sorted(pool, key=lambda x: -x.get('frozen_moda', 0.0))
+        by_cmb = sorted(pool, key=lambda x: -x.get('frozen_combo', 0.0))
+        rng = np.random.default_rng(abs(hash(cid)) % (2**32))
+        rand_pool = list(pool)
+        rng.shuffle(rand_pool)
+
+        arms = [('siglip', by_sig), ('moda', by_mod), ('combo', by_cmb), ('random', rand_pool)]
+        ptrs = {name: 0 for name, _ in arms}
+        picked = []
+        picked_keys = set()
+        while len(picked) < min(limit, len(pool)):
+            progressed = False
+            for name, arr in arms:
+                while ptrs[name] < len(arr) and arr[ptrs[name]]['listing_key'] in picked_keys:
+                    ptrs[name] += 1
+                if ptrs[name] < len(arr):
+                    it = arr[ptrs[name]]
+                    ptrs[name] += 1
+                    picked_keys.add(it['listing_key'])
+                    picked.append({
+                        'id': it['id'],
+                        'listing_key': it['listing_key'],
+                        'cohort_id': cid,
+                        'arm': name,
+                        'source': it['source'],
+                        'title': it['title'],
+                        'brand': it['brand'],
+                        'size': it['size'],
+                        'price': it['price'],
+                        'category': it['category'],
+                        'url': it['url'],
+                        'photo': it['photo'],
+                    })
+                    progressed = True
+                    if len(picked) >= min(limit, len(pool)):
+                        break
+            if not progressed:
+                break
+
+        return {
+            'cohort_id': cid,
+            'cohorts': self.cohorts,
+            'rated': len(voted),
+            'remaining': len(pool),
+            'items': picked,
+        }
+
+    def get_cohort_metrics(self, cohort_id=''):
+        if not self.cohorts:
+            return {'cohort_id': '', 'status': 'no_cohorts'}
+        cid = cohort_id or self.cohorts[-1]['cohort_id']
+        return evaluate_cohort(cid, db_path=DB_PATH)
+
+    def query_feed(self, q='', category='', max_price=None, strict_fit=True, seed_id=None, board='', thread='', cohort='all', limit=80):
         prospects = self.get_prospects_map()
         dismissed = self.get_dismissed_set()
         threads = self.get_threads()
@@ -423,6 +593,12 @@ class LemonState:
             if auth and auth.get('label') in ('AI_GENERATED', 'STOCK_DROPSHIP'):
                 continue
             if strict_fit and not it['in_size_ok']:
+                continue
+            if cohort == 'fresh' and not it.get('is_fresh'):
+                continue
+            if cohort == 'archive' and it.get('is_fresh'):
+                continue
+            if cohort not in ('', 'all', 'fresh', 'archive') and it.get('cohort') != cohort:
                 continue
             if max_price is not None and (it['price'] is None or it['price'] > max_price):
                 continue
@@ -480,6 +656,8 @@ class LemonState:
             'active_thread': active_thread,
             'prospect_count': len(prospects),
             'flagged_count': len(self.get_flagged_items()),
+            'cohorts': self.cohorts,
+            'fresh_count': sum(1 for it in self.items if it.get('is_fresh')),
         }
 
     def _default_board(self, category):
@@ -774,7 +952,16 @@ def serve(port):
                 seed_id = int(seed_raw) if seed_raw.isdigit() else None
                 board = qs.get('board', [''])[0]
                 thread = qs.get('thread', [''])[0]
-                return self._json(state.query_feed(q=q, category=cat, max_price=max_price, strict_fit=strict_fit, seed_id=seed_id, board=board, thread=thread))
+                cohort = qs.get('cohort', ['all'])[0]
+                return self._json(state.query_feed(q=q, category=cat, max_price=max_price, strict_fit=strict_fit, seed_id=seed_id, board=board, thread=thread, cohort=cohort))
+            if path == '/api/blind_queue':
+                cid = qs.get('cohort', [''])[0]
+                mp_raw = qs.get('max_price', ['45'])[0]
+                max_price = float(mp_raw) if mp_raw else None
+                return self._json(state.get_blind_queue(cohort_id=cid, max_price=max_price))
+            if path == '/api/cohort_metrics':
+                cid = qs.get('cohort', [''])[0]
+                return self._json(state.get_cohort_metrics(cohort_id=cid))
             if path == '/api/closet':
                 return self._json(state.get_closet_and_profile())
             if path.startswith('/api/snapshot/'):
@@ -832,6 +1019,17 @@ def serve(port):
                 closet_ids = body.get('closet_ids') or []
                 shoes = body.get('shoes') or 'black leather lug-sole derbies'
                 return self._json(state.generate_mannequin(item_id=item_id, closet_ids=closet_ids, shoe_style=shoes))
+            if path == '/api/cohort_vote':
+                state.save_cohort_vote(
+                    body.get('cohort_id', ''),
+                    body.get('listing_key', ''),
+                    body.get('label', -1),
+                    arm=body.get('arm', ''),
+                    prospect_board=body.get('prospect_board', ''),
+                )
+                return self._json({'ok': True})
+            if path == '/api/cohort/reload':
+                return self._json(state.reload_catalog())
             self.send_error(HTTPStatus.NOT_FOUND)
 
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
