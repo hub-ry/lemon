@@ -4,6 +4,7 @@ import hashlib
 import json
 import time
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 from discovery_ops import suggest_outfit_recipes
@@ -21,6 +22,7 @@ from lemon_app.config import (
     SSL_CTX,
     TEXT_MODEL,
 )
+from lemon_app.liveness import check_listing_url
 
 
 class VisionProviders:
@@ -50,9 +52,38 @@ class VisionProviders:
         raw = f"v7|{backend}|{listing_key or 'closet_only'}|{'+'.join(sorted(closet_ids))}|{shoe_style}"
         return hashlib.sha256(raw.encode()).hexdigest()[:18]
 
-    def get_or_build_snapshot(self, item_id):
+    def check_item_liveness(self, item, ttl_hours=6):
+        """Return cached or freshly checked availability status ('active' | 'sold' | 'unknown')."""
+        lk = item['listing_key']
+        cached = self.store.get_listing_status(lk)
+        if cached and cached.get('checked_at'):
+            try:
+                ts = datetime.fromisoformat(cached['checked_at'].replace('Z', '+00:00'))
+                age_h = (datetime.now(timezone.utc) - ts).total_seconds() / 3600.0
+                if age_h < ttl_hours:
+                    return cached
+            except ValueError:
+                pass
+        if self.catalog.demo or not item.get('url'):
+            return {'status': 'unknown', 'detail': 'demo_or_no_url', 'checked_at': ''}
+        status, detail = check_listing_url(item['url'])
+        self.store.set_listing_status(lk, status, detail)
+        return self.store.get_listing_status(lk) or {'status': status, 'detail': detail, 'checked_at': ''}
+
+    def sweep_liveness(self, listing_keys, max_items=15):
+        """Lightweight liveness check on saved prospects or top active cards."""
+        results = {}
+        for lk in list(listing_keys)[:max_items]:
+            it = self.catalog.by_key.get(lk)
+            if not it:
+                continue
+            results[lk] = self.check_item_liveness(it)
+        return {'checked': len(results), 'sold': sum(1 for v in results.values() if v.get('status') == 'sold'), 'results': results}
+
+    def get_or_build_snapshot(self, item_id, check_live=True):
         it = self.catalog.by_id[item_id]
         lk = it['listing_key']
+        availability = self.check_item_liveness(it) if check_live else (self.store.get_listing_status(lk) or {'status': 'unknown', 'detail': ''})
         cache_file = self.snapshot_cache / f'{hashlib.sha256(lk.encode()).hexdigest()[:16]}.json'
 
         verdict = it.get('expert')
@@ -91,6 +122,7 @@ class VisionProviders:
                 'board': p_info['board'] if p_info else default_board,
             },
             'verdict': verdict,
+            'availability': availability,
             'paired_closet': paired,
             'outfit_recipes': outfit_recipes,
             'all_closet': self.catalog.closet,

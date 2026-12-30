@@ -3,8 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
-<title>Lemon - Explore &amp; Prospect</title>
+<title>Lemon</title>
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -20,12 +19,13 @@
 
   <nav class="nav-pills">
     <button class="nav-btn active" data-view="explore">Explore</button>
-    <button class="nav-btn" data-view="blind" id="navBlind">Blind Eval</button>
-    <button class="nav-btn" data-view="prospects" id="navProspects">Prospects</button>
-    <button class="nav-btn" data-view="closet">Closet &amp; Taste</button>
-    <button class="nav-btn" data-view="inspo">Inspo (52)</button>
-    <button class="nav-btn" data-view="flagged" id="navFlagged">Flagged</button>
-    <a class="nav-btn" href="/architecture">Architecture ↗</a>
+    <button class="nav-btn" data-view="prospects" id="navProspects">Saved</button>
+    <button class="nav-btn" data-view="closet">Closet</button>
+    <span class="nav-sep"></span>
+    <button class="nav-btn muted" data-view="inspo">Inspo</button>
+    <button class="nav-btn muted" data-view="blind" id="navBlind">Blind Eval</button>
+    <button class="nav-btn muted" data-view="flagged" id="navFlagged">Flagged</button>
+    <a class="nav-btn muted" href="/architecture">Arch ↗</a>
   </nav>
 
   <form class="preface-form" id="prefaceForm">
@@ -44,26 +44,24 @@
   </form>
 </header>
 
-<div class="thread-bar" id="threadBar"></div>
-<div class="thread-note hidden" id="threadNote"></div>
 <div class="lens-strip hidden" id="lensStrip"></div>
 
 <div class="subbar" id="subbar">
-  <button class="chip active" data-preset="all">All In-Size</button>
+  <button class="chip active" data-preset="all">All</button>
+  <button class="chip" data-preset="outerwear">Outerwear</button>
   <button class="chip" data-preset="pants">Pants</button>
-  <button class="chip" data-preset="outerwear">Outerwear &amp; Sherpa</button>
-  <button class="chip" data-preset="knits">Knits &amp; Hoodies</button>
-  <button class="chip" data-preset="tops">Button-Downs &amp; Tees</button>
-  <button class="chip" data-preset="accessories">Scarves &amp; Hats</button>
+  <button class="chip" data-preset="knits">Knits</button>
+  <button class="chip" data-preset="tops">Tops</button>
+  <button class="chip" data-preset="accessories">Accessories</button>
   <span id="seedBadge"></span>
-  <select id="cohortSel" title="Inventory source" style="border:1px solid #ada596;background:var(--paper);border-radius:2px;padding:3px 7px;font:14px var(--serif)">
+  <select id="cohortSel" title="Inventory" class="sub-select">
     <option value="all">All inventory</option>
-    <option value="fresh">Fresh scraped only</option>
-    <option value="archive">Dec 19-23 archive</option>
+    <option value="fresh">Fresh only</option>
+    <option value="archive">Archive</option>
   </select>
   <label class="fit-toggle">
     <input type="checkbox" id="strictFit" checked>
-    In-size filter
+    In-size
   </label>
   <span class="feed-meta" id="feedMeta"></span>
 </div>
@@ -77,61 +75,46 @@
   <div id="view-flagged" class="hidden"></div>
 </main>
 
-<!-- New Personality Thread Modal -->
-<dialog class="small-modal" id="threadModal">
-  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-    <h3 style="margin:0;font:700 18px var(--serif)">New Personality Thread</h3>
-    <button class="close-btn" onclick="document.getElementById('threadModal').close()">×</button>
-  </div>
-  <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Give this vibe its own emoji and keywords. Anything you Prospect inside this thread trains its own visual lane.</p>
-  <form id="newThreadForm">
-    <label>Emoji</label>
-    <div class="emoji-picks" id="emojiPicks"></div>
-    <input type="text" id="thEmoji" value="🌲" maxlength="8" required style="width:72px;text-align:center;font-size:18px">
-    <label>Thread name</label>
-    <input type="text" id="thName" placeholder="e.g. Gorp Core, Oxblood Winter, Desert Utility" required>
-    <label>Vibe keywords (space-separated)</label>
-    <input type="text" id="thKeywords" placeholder="e.g. nylon anorak sherpa fleece salomon oakley olive cargo">
-    <label>What this thread says about you (optional)</label>
-    <textarea id="thNote" rows="2" placeholder="e.g. Clean technical outerwear & loose nylon drape"></textarea>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
-      <button type="button" class="chip" onclick="document.getElementById('threadModal').close()">Cancel</button>
-      <button type="submit" class="preface-go">Create Thread</button>
-    </div>
-  </form>
-</dialog>
-
-<!-- Click-to-Snapshot Modal -->
 <dialog class="modal" id="snapModal">
-  <div class="modal-grid">
-    <div class="mannequin-pane">
-      <div class="mannequin-stage" id="mannequinStage">
-        <div class="shimmer"><div class="spinner"></div>Dressing the studio mannequin with your closet...</div>
+  <div class="modal-scroll" id="snapScroll">
+    <div class="modal-grid">
+      <div class="mannequin-pane">
+        <div class="mannequin-stage" id="mannequinStage">
+          <div class="shimmer"><div class="spinner"></div>Dressing studio mannequin...</div>
+        </div>
+        <div class="restyle-bar">
+          <div class="restyle-label">Closet recipes</div>
+          <div class="recipe-strip" id="modalRecipeStrip"></div>
+          <div class="closet-chips" id="modalClosetChips"></div>
+          <div class="restyle-row">
+            <select id="modalShoeSel">
+              <option value="black leather lug-sole derbies">Black lug-sole derbies</option>
+              <option value="dark brown suede clogs (Birkenstock Boston style)">Brown suede clogs</option>
+              <option value="stealth black technical trail sneakers">Black trail sneakers</option>
+              <option value="tan suede desert boots">Tan suede desert boots</option>
+            </select>
+            <button class="restyle-btn" id="restyleBtn">Render</button>
+          </div>
+          <div class="render-meta-row">
+            <button type="button" class="c-chip" id="upgradeProBtn" onclick="renderMannequinNow('nb_pro')">NB Pro</button>
+            <button type="button" class="c-chip" id="turnaroundBtn" onclick="renderMannequinNow('bfl_2x2')">2x2 Angles</button>
+            <span id="mannequinBadge" class="badge-mono"></span>
+          </div>
+        </div>
       </div>
-      <div class="restyle-bar">
-        <div class="restyle-label">Closet recipes</div>
-        <div class="recipe-strip" id="modalRecipeStrip"></div>
-        <div class="closet-chips" id="modalClosetChips"></div>
-        <div class="restyle-row">
-          <select id="modalShoeSel">
-            <option value="black leather lug-sole derbies">Black lug-sole derbies</option>
-            <option value="dark brown suede clogs (Birkenstock Boston style)">Brown suede clogs</option>
-            <option value="stealth black technical trail sneakers">Black trail sneakers</option>
-            <option value="tan suede desert boots">Tan suede desert boots</option>
-          </select>
-          <button class="restyle-btn" id="restyleBtn">Render (FLUX.2 Pro)</button>
-        </div>
-        <div style="display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap">
-          <button type="button" class="c-chip" id="upgradeProBtn" onclick="renderMannequinNow('nb_pro')">Upgrade to NB Pro</button>
-          <button type="button" class="c-chip" id="turnaroundBtn" onclick="renderMannequinNow('bfl_2x2')">2x2 Angles (FLUX.2)</button>
-          <span id="mannequinBadge" style="margin-left:auto;font:11.5px var(--mono);color:var(--muted)"></span>
-        </div>
+
+      <div class="detail-pane" id="detailPane">
+        <div class="shimmer"><div class="spinner"></div>Loading details...</div>
       </div>
     </div>
 
-    <div class="detail-pane" id="detailPane">
-      <div class="shimmer"><div class="spinner"></div>Running 4-pillar critic...</div>
-    </div>
+    <section class="similar-section" id="similarSection">
+      <div class="similar-head">
+        <h3>More like this</h3>
+        <div class="similar-brands" id="similarBrands"></div>
+      </div>
+      <div class="masonry masonry-modal" id="similarBoard"></div>
+    </section>
   </div>
 </dialog>
 

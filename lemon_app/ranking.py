@@ -77,8 +77,21 @@ class FeedEngine:
     ):
         prospects = self.store.get_prospects_map()
         dismissed = self.store.get_dismissed_set()
+        sold_keys = self.store.get_sold_keys()
         threads = self.store.get_threads()
         active_thread = next((t for t in threads if t['slug'] == thread), None) if thread and thread != 'all' else None
+
+        # Decaying live click-session vectors provide immediate feedback without overriding enduring taste.
+        recent_clicks = self.store.get_recent_clicks(limit=10)
+        click_vecs = []
+        click_weights = []
+        for rank, ev in enumerate(recent_clicks):
+            it_c = self.catalog.by_key.get(ev['listing_key'])
+            if it_c is not None:
+                click_vecs.append(self.catalog.vectors[it_c['id']])
+                click_weights.append(0.78 ** rank)
+        click_mat = np.vstack(click_vecs) if click_vecs else None
+        click_w = np.array(click_weights, dtype=np.float32) if click_weights else None
 
         # Scope saved-prospect boost per category so one jacket cannot hijack All.
         prospect_by_cat = {}
@@ -139,7 +152,7 @@ class FeedEngine:
         candidates = []
         for it in self.catalog.items:
             lk = it['listing_key']
-            if lk in dismissed:
+            if lk in dismissed or lk in sold_keys:
                 continue
             auth = it.get('auth')
             if auth and auth.get('label') in ('AI_GENERATED', 'STOCK_DROPSHIP'):
@@ -184,7 +197,10 @@ class FeedEngine:
                     rank_score += 0.9 * (exact_hits / len(include_terms)) + 0.35 * min(exp_hits, 3)
             else:
                 rw = self.catalog.rank_weights
-                rank_score = rw['taste'] * it['taste_score'] + rw['inspo'] * inspo_sim + rw['deal'] * deal_boost
+                click_boost = 0.0
+                if click_mat is not None:
+                    click_boost = 0.45 * float(((click_mat @ vec) * click_w).max())
+                rank_score = rw['taste'] * it['taste_score'] + rw['inspo'] * inspo_sim + rw['deal'] * deal_boost + click_boost
                 if active_thread:
                     t_hits = sum(1 for w in thread_words if w in hay)
                     rank_score = 0.50 * rank_score + 1.15 * min(t_hits, 3)
@@ -242,6 +258,80 @@ class FeedEngine:
             'flagged_count': len(self.catalog.get_flagged_items()),
             'cohorts': self.catalog.cohorts,
             'fresh_count': sum(1 for it in self.catalog.items if it.get('is_fresh')),
+            'session_clicks': len(recent_clicks),
+            'sold_hidden': len(sold_keys),
+        }
+
+    def get_similar_board(self, item_id, limit=24, max_price=None, price_mode='bands', strict_fit=True):
+        """Return a Pinterest-style 'More Like This' board and discovered brands for any clicked listing."""
+        if item_id not in self.catalog.by_id:
+            return {'items': [], 'discovered_brands': [], 'total': 0}
+        seed_it = self.catalog.by_id[item_id]
+        seed_vec = self.catalog.vectors[item_id]
+        prospects = self.store.get_prospects_map()
+        dismissed = self.store.get_dismissed_set()
+        sold_keys = self.store.get_sold_keys()
+        use_bands = (max_price is None and price_mode == 'bands')
+
+        candidates = []
+        for it in self.catalog.items:
+            if it['id'] == item_id:
+                continue
+            lk = it['listing_key']
+            if lk in dismissed or lk in sold_keys:
+                continue
+            auth = it.get('auth')
+            if auth and auth.get('label') in ('AI_GENERATED', 'STOCK_DROPSHIP'):
+                continue
+            if strict_fit and not it['in_size_ok']:
+                continue
+            if max_price is not None and (it['price'] is None or it['price'] > max_price):
+                continue
+            if use_bands and (it['price'] is None or it['price'] > effective_max_price(it['category'])):
+                continue
+
+            vec = self.catalog.vectors[it['id']]
+            sim = float(vec @ seed_vec)
+            same_cat_bonus = 0.12 if it['category'] == seed_it['category'] else 0.0
+            deal_boost = it['deal']['boost'] if it.get('deal') else 0.0
+            score = sim * 4.0 + same_cat_bonus + 0.15 * it['taste_score'] + 0.3 * deal_boost
+            p_info = prospects.get(lk)
+            candidates.append((score, {
+                'id': it['id'], 'listing_key': lk, 'source': it['source'],
+                'title': it['title'], 'brand': it['brand'], 'size': it['size'],
+                'price': it['price'], 'category': it['category'], 'deal': it.get('deal'),
+                'url': it['url'], 'photo': it['photo'],
+                'prospected': p_info is not None,
+                'board': p_info['board'] if p_info else 'Saved',
+                'similarity': round(sim, 3),
+            }))
+
+        # Apply Visual MMR without forcing cross-category balance so the board stays visually tight.
+        candidates.sort(key=lambda pair: -pair[0])
+        picked, picked_vecs = [], []
+        for _, item in candidates[:max(limit * 4, 80)]:
+            v = self.catalog.vectors[item['id']]
+            if picked_vecs and max(float(v @ pv) for pv in picked_vecs[-8:]) > 0.90:
+                continue
+            picked.append(item)
+            picked_vecs.append(v)
+            if len(picked) >= limit:
+                break
+
+        seen_brands = set(self.catalog.liked_brands) | {
+            (self.catalog.by_key[lk]['brand'] or '').strip().lower()
+            for lk in prospects if lk in self.catalog.by_key
+        }
+        sims = self.catalog.vectors @ seed_vec
+        discovered = discover_brands_for_scores(
+            self.catalog.items, sims, self.catalog.brand_med, seen_brands=seen_brands, max_brands=6,
+        )
+        return {
+            'seed_id': item_id,
+            'seed_title': seed_it['title'],
+            'total': len(candidates),
+            'items': picked,
+            'discovered_brands': discovered,
         }
 
     def get_blind_queue(self, cohort_id='', max_price=None, limit=60):

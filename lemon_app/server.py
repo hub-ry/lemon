@@ -137,7 +137,23 @@ def make_handler(app: LemonApp):
                 sid = path.split('/')[-1]
                 if not sid.isdigit() or int(sid) not in app.catalog.by_id:
                     return self._json({'error': 'not_found'}, HTTPStatus.NOT_FOUND)
-                return self._json(app.providers.get_or_build_snapshot(int(sid)))
+                check_live = qs.get('check_live', ['1'])[0] != '0'
+                return self._json(app.providers.get_or_build_snapshot(int(sid), check_live=check_live))
+            if path.startswith('/api/similar/'):
+                sid = path.split('/')[-1]
+                if not sid.isdigit() or int(sid) not in app.catalog.by_id:
+                    return self._json({'error': 'not_found'}, HTTPStatus.NOT_FOUND)
+                mp_raw = qs.get('max_price', ['bands'])[0]
+                if mp_raw == 'bands':
+                    max_price, price_mode = None, 'bands'
+                elif mp_raw == '':
+                    max_price, price_mode = None, 'any'
+                else:
+                    max_price, price_mode = float(mp_raw), 'flat'
+                strict_fit = qs.get('strict_fit', ['1'])[0] != '0'
+                return self._json(app.feed.get_similar_board(
+                    int(sid), max_price=max_price, price_mode=price_mode, strict_fit=strict_fit,
+                ))
             if path.startswith('/photo/item/'):
                 sid = path.split('/')[-1]
                 if sid.isdigit() and int(sid) in app.catalog.by_id:
@@ -212,6 +228,13 @@ def make_handler(app: LemonApp):
                     ))
                 except Exception as exc:
                     return self._json({'ok': False, 'error': f'{type(exc).__name__}: {exc}'}, HTTPStatus.BAD_REQUEST)
+            if path == '/api/click':
+                lk = body.get('listing_key', '')
+                app.store.record_click(lk)
+                return self._json({'ok': True, 'session_clicks': len(app.store.get_recent_clicks(10))})
+            if path == '/api/liveness/sweep':
+                prospects = list(app.store.get_prospects_map().keys())
+                return self._json(app.providers.sweep_liveness(prospects))
             if path == '/api/cohort/reload':
                 return self._json(app.reload_catalog())
             self.send_error(HTTPStatus.NOT_FOUND)

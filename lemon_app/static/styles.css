@@ -251,10 +251,16 @@
   }
   .lens-btn:hover { color: var(--ink); }
 
-  /* Quick-Snapshot Modal */
+  .nav-sep { width: 1px; height: 16px; background: var(--rule); margin: 0 4px; }
+  .nav-btn.muted { color: var(--muted); font-size: 13.5px; }
+  .sub-select { border: 1px solid #ada596; background: var(--paper); border-radius: 2px; padding: 3px 7px; font: 13.5px var(--serif); }
+  .render-meta-row { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  .badge-mono { margin-left: auto; font: 11.5px var(--mono); color: var(--muted); }
+
+  /* Quick-Snapshot Pin Detail Modal + Pinterest "More Like This" Board */
   dialog.modal {
-    width: min(95vw, 1120px);
-    max-height: 92vh;
+    width: min(96vw, 1180px);
+    max-height: 94vh;
     border: 1px solid var(--ink);
     border-radius: 2px;
     padding: 0;
@@ -263,12 +269,33 @@
     overflow: hidden;
   }
   dialog.modal::backdrop { background: rgba(28, 25, 23, 0.56); }
-  .modal-grid {
-    display: grid; grid-template-columns: 440px 1fr;
-    max-height: 92vh;
+  .modal-scroll {
+    max-height: 94vh;
+    overflow-y: auto;
   }
+  .modal-grid {
+    display: grid; grid-template-columns: 420px 1fr;
+    border-bottom: 1px solid var(--rule);
+  }
+  .similar-section {
+    padding: 18px 22px 28px;
+    background: var(--bg);
+  }
+  .similar-head {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .similar-head h3 {
+    margin: 0; font: bold 17px var(--serif); color: var(--ink);
+  }
+  .similar-brands {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  }
+  .masonry-modal { column-count: 5; column-gap: 14px; }
+  @media (max-width: 1080px) { .masonry-modal { column-count: 4; } }
+  @media (max-width: 780px) { .masonry-modal { column-count: 2; } }
   @media (max-width: 860px) {
-    .modal-grid { grid-template-columns: 1fr; overflow-y: auto; }
+    .modal-grid { grid-template-columns: 1fr; }
   }
   .mannequin-pane {
     background: var(--stone);

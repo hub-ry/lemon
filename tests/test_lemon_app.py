@@ -104,6 +104,52 @@ def test_http_server_endpoints_end_to_end(tmp_path):
 
         snap = json.loads(urllib.request.urlopen(f'{base}/api/snapshot/0', timeout=5).read())
         assert snap['item']['prospected'] is True
+        assert 'availability' in snap
+
+        sim = json.loads(urllib.request.urlopen(f'{base}/api/similar/0?max_price=bands', timeout=5).read())
+        assert sim['seed_id'] == 0 and len(sim['items']) >= 1
+        assert all(it['id'] != 0 for it in sim['items'])
+
+        click_req = urllib.request.Request(
+            f'{base}/api/click',
+            data=json.dumps({'listing_key': 'demo:2'}).encode(),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        click_res = json.loads(urllib.request.urlopen(click_req, timeout=5).read())
+        assert click_res['ok'] is True and click_res['session_clicks'] == 1
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_sold_items_hidden_from_explore_and_scrape_plan_builds(tmp_path):
+    from scrape_plan import build_scrape_plan
+
+    app = LemonApp(demo=True, db_path=tmp_path / 'sold.sqlite', demo_dir=tmp_path / 'imgs')
+    app.store.set_listing_status('demo:1', 'sold', 'http_404')
+    feed = app.feed.query_feed(price_mode='bands')
+    assert all(it['listing_key'] != 'demo:1' for it in feed['items'])
+    assert feed['sold_hidden'] == 1
+
+    plan = build_scrape_plan(discovered_brands=['Margaret Howell'])
+    assert any(q['lane'] == 'lens_discovered' and q['brand'] == 'Margaret Howell' for q in plan)
+    assert all(q['sort'] == 'newest' for q in plan)
+
+
+def test_lemon_app_import_isolation():
+    """Enforce module boundary: lemon_app must never import heavy ML or legacy swipe_deck at top level."""
+    import ast
+    from pathlib import Path
+
+    forbidden = {'torch', 'transformers', 'rembg', 'swipe_deck', 'personal_finder'}
+    lemon_dir = Path(__file__).resolve().parents[1] / 'lemon_app'
+    for py_file in lemon_dir.glob('*.py'):
+        tree = ast.parse(py_file.read_text(encoding='utf-8'))
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.split('.')[0] not in forbidden, f'{py_file.name} imports {alias.name}'
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert node.module.split('.')[0] not in forbidden, f'{py_file.name} imports {node.module}'
+

@@ -61,6 +61,21 @@ class ProspectStore:
                     PRIMARY KEY (cohort_id, listing_key)
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS click_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    listing_key TEXT NOT NULL,
+                    clicked_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS listing_status (
+                    listing_key TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    detail TEXT NOT NULL DEFAULT '',
+                    checked_at TEXT NOT NULL
+                )
+            """)
             if db.execute('SELECT count(*) FROM threads').fetchone()[0] == 0:
                 now = utc_now()
                 for t in DEFAULT_THREADS:
@@ -167,3 +182,38 @@ class ProspectStore:
             )
         if lbl == 1 and prospect_board:
             self.save_prospect(listing_key, board=prospect_board)
+
+    def record_click(self, listing_key):
+        if not listing_key:
+            return
+        with self._connect() as db:
+            db.execute('INSERT INTO click_events(listing_key, clicked_at) VALUES (?,?)', (listing_key, utc_now()))
+
+    def get_recent_clicks(self, limit=12):
+        with self._connect() as db:
+            rows = db.execute(
+                'SELECT listing_key, clicked_at FROM click_events ORDER BY id DESC LIMIT ?',
+                (limit,),
+            ).fetchall()
+        return [{'listing_key': r[0], 'clicked_at': r[1]} for r in rows]
+
+    def set_listing_status(self, listing_key, status, detail=''):
+        with self._connect() as db:
+            db.execute(
+                'INSERT OR REPLACE INTO listing_status(listing_key, status, detail, checked_at) VALUES (?,?,?,?)',
+                (listing_key, status, detail or '', utc_now()),
+            )
+
+    def get_listing_status(self, listing_key):
+        with self._connect() as db:
+            row = db.execute(
+                'SELECT status, detail, checked_at FROM listing_status WHERE listing_key = ?',
+                (listing_key,),
+            ).fetchone()
+        if not row:
+            return None
+        return {'status': row[0], 'detail': row[1], 'checked_at': row[2]}
+
+    def get_sold_keys(self):
+        with self._connect() as db:
+            return {r[0] for r in db.execute("SELECT listing_key FROM listing_status WHERE status = 'sold'").fetchall()}
