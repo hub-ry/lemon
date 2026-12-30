@@ -32,9 +32,7 @@ SSL_CTX = ssl.create_default_context(cafile=certifi.where())
 VERIFIER_MODEL = 'gemini-2.5-flash'
 
 MODELS = [
-    ('gemini_25_flash', 'gemini-2.5-flash-image', 'Gemini 2.5 Flash (old baseline)', 0.039),
     ('gemini_31_lite', 'gemini-3.1-flash-lite-image', 'Gemini 3.1 Flash-Lite', 0.0336),
-    ('gemini_31_flash', 'gemini-3.1-flash-image', 'Gemini 3.1 Flash (NB2)', 0.045),
     ('gemini_3_pro', 'gemini-3-pro-image', 'Gemini 3 Pro (NB Pro)', 0.134),
 ]
 
@@ -355,10 +353,11 @@ def main():
 
     active_models = list(MODELS)
     if bfl_key:
-        active_models.append(('bfl_klein_4b', 'flux-2-klein-4b', 'FLUX.2 [klein] 4B (Draft)', 0.014))
-        active_models.append(('bfl_klein_9b', 'flux-2-klein-9b', 'FLUX.2 [klein] 9B (BFL)', 0.015))
+        active_models.append(('bfl_flux2_pro', 'flux-2-pro', 'FLUX.2 [pro] (BFL)', 0.045))
+        active_models.append(('bfl_flux2_max', 'flux-2-max', 'FLUX.2 [max] (BFL)', 0.075))
 
     results = []
+    usable_models = list(active_models)
     for case in CASES:
         it = by_key[case['listing_key']]
         item_path = Path(it['path'])
@@ -368,12 +367,17 @@ def main():
 
         print(f"\n=== {case['label']} ===", flush=True)
         m_res = {}
-        for key, model_id, _title, cost in active_models:
+        for key, model_id, _title, cost in list(usable_models):
             out_p = RENDERS_DIR / f"{case['id']}_{key}_2x3.png"
-            if key.startswith('bfl_klein_'):
-                meta = run_bfl_klein_swap(model_id, case, item_path, base_path, out_p, bfl_key, cost)
-            else:
-                meta = run_prebaked_swap(model_id, case, item_path, base_path, out_p, api_key, cost)
+            try:
+                if key.startswith('bfl_'):
+                    meta = run_bfl_klein_swap(model_id, case, item_path, base_path, out_p, bfl_key, cost)
+                else:
+                    meta = run_prebaked_swap(model_id, case, item_path, base_path, out_p, api_key, cost)
+            except Exception as exc:
+                print(f'  {key:16} SKIPPED ({type(exc).__name__}: {exc})', flush=True)
+                usable_models = [m for m in usable_models if m[0] != key]
+                continue
             sim = moda_crop_similarity(moda_model, moda_dev, item_path, out_p, case['vton_cat'])
             ver = verify_faithfulness(item_path, out_p, case['vton_cat'], api_key)
             meta['moda_sim'] = sim
@@ -389,7 +393,7 @@ def main():
         results.append({'id': case['id'], 'label': case['label'], 'orig_copy': orig_copy_name, 'methods': m_res})
 
     (LAB_DIR / 'results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
-    render_html_report(results, active_models)
+    render_html_report(results, usable_models)
 
 
 if __name__ == '__main__':

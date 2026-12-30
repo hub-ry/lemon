@@ -466,11 +466,11 @@
             <option value="stealth black technical trail sneakers">Black trail sneakers</option>
             <option value="tan suede desert boots">Tan suede desert boots</option>
           </select>
-          <button class="restyle-btn" id="restyleBtn">Fast Draft (4B)</button>
+          <button class="restyle-btn" id="restyleBtn">Render (FLUX.2 Pro)</button>
         </div>
         <div style="display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap">
           <button type="button" class="c-chip" id="upgradeProBtn" onclick="renderMannequinNow('nb_pro')">Upgrade to NB Pro</button>
-          <button type="button" class="c-chip" id="turnaroundBtn" onclick="renderMannequinNow('bfl_2x2')">2x2 Angles (BFL)</button>
+          <button type="button" class="c-chip" id="turnaroundBtn" onclick="renderMannequinNow('bfl_2x2')">2x2 Angles (FLUX.2)</button>
           <span id="mannequinBadge" style="margin-left:auto;font:11.5px var(--mono);color:var(--muted)"></span>
         </div>
       </div>
@@ -721,7 +721,7 @@ async function renderMannequinNow(backend = '') {
   const turnBtn = document.getElementById('turnaroundBtn');
   const badge = document.getElementById('mannequinBadge');
   btn.disabled = proBtn.disabled = turnBtn.disabled = true;
-  const label = backend === 'nb_pro' ? 'NB Pro (~12s, cached forever)' : backend === 'bfl_2x2' ? '2x2 4-angle sheet (~4s)' : 'FLUX.2 4B fast draft (~3-4s)';
+  const label = backend === 'nb_pro' ? 'NB Pro (~12s, cached forever)' : backend === 'bfl_2x2' ? '2x2 4-angle sheet (FLUX.2 Pro)' : 'FLUX.2 Pro (uses BFL credits, cached after)';
   stage.innerHTML = `<div class="shimmer"><div class="spinner"></div>Rendering ${label}...</div>`;
   const shoes = document.getElementById('modalShoeSel').value;
   const res = await api('/api/mannequin', {

@@ -47,9 +47,10 @@ TEXT_MODEL = 'gemini-2.5-flash'
 IMAGE_MODEL_FAST = 'gemini-3.1-flash-lite-image'
 IMAGE_MODEL_PRO = 'gemini-3-pro-image'
 BFL_ENDPOINTS = {
+    'bfl_pro': 'https://api.bfl.ai/v1/flux-2-pro',
     'bfl_4b': 'https://api.bfl.ai/v1/flux-2-klein-4b',
     'bfl_9b': 'https://api.bfl.ai/v1/flux-2-klein-9b',
-    'bfl_2x2': 'https://api.bfl.ai/v1/flux-2-klein-9b',
+    'bfl_2x2': 'https://api.bfl.ai/v1/flux-2-pro',
 }
 
 PREBAKED_BASES = {
@@ -694,9 +695,9 @@ class LemonState:
 
         pair_ids = self.suggest_closet_pairings(it)
         paired = [self.closet_by_id[cid] for cid in pair_ids if cid in self.closet_by_id]
-        # Prefer cached NB Pro render if already upgraded, else cached fast draft
+        # Prefer cached NB Pro render if already upgraded, else cached FLUX.2 pro default
         pro_key = self._mannequin_key(lk, pair_ids, backend='nb_pro')
-        fast_backend = 'flux_2_bfl_4b' if self.bfl_key else 'gemini_31_lite'
+        fast_backend = 'flux_2_bfl_pro' if self.bfl_key else 'gemini_31_lite'
         fast_key = self._mannequin_key(lk, pair_ids, backend=fast_backend)
         if (MANNEQUIN_CACHE / f'{pro_key}.png').is_file():
             m_url, m_backend = f'/photo/mannequin/{pro_key}.png', 'nb_pro'
@@ -829,12 +830,12 @@ class LemonState:
         if not closet_ids and it is not None:
             closet_ids = self.suggest_closet_pairings(it)
 
-        # Tiered routing: Closet/purchases default to NB Pro; fast live Explore defaults to FLUX.2 klein 4B
+        # Tiered routing: Closet/purchases default to NB Pro; Explore uses FLUX.2 [pro] credits (auto-fallback to Gemini 3.1 Lite)
         if not backend:
             if it is None:
                 backend = 'nb_pro'
             elif self.bfl_key:
-                backend = 'bfl_4b'
+                backend = 'bfl_pro'
             else:
                 backend = 'gemini_31_lite'
 
@@ -923,8 +924,15 @@ class LemonState:
         try:
             if use_bfl:
                 w, h = (1408, 1408) if backend == 'bfl_2x2' else (768, 1152)
-                raw_img = self._call_bfl_klein(prompt, bfl_imgs, width=w, height=h, endpoint=BFL_ENDPOINTS[backend])
-            else:
+                try:
+                    raw_img = self._call_bfl_klein(prompt, bfl_imgs, width=w, height=h, endpoint=BFL_ENDPOINTS[backend])
+                except Exception:
+                    # Seamless fallback to Gemini 3.1 Flash-Lite if BFL credits run out or rate-limit
+                    active_backend = 'gemini_31_lite'
+                    m_key = self._mannequin_key(lk, closet_ids, backend=active_backend)
+                    out_path = MANNEQUIN_CACHE / f'{m_key}.png'
+                    use_bfl = False
+            if not use_bfl:
                 gemini_model = IMAGE_MODEL_PRO if active_backend == 'nb_pro' else IMAGE_MODEL_FAST
                 parts.append({'text': prompt})
                 payload = {
