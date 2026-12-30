@@ -29,6 +29,9 @@ dev = [
     "pytest>=8.0.0",
 ]
 
+[tool.setuptools.packages.find]
+include = ["lemon_app*", "discovery_lab*", "personal_finder*", "swipe_deck*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests", "discovery_lab"]
 python_files = ["test_*.py"]

@@ -384,52 +384,65 @@ def diversify_feed(scored_items, limit=80, max_cat_run=1, max_brand_run=1, vecto
     shortlist = [p for b in per_cat_buckets.values() for p in b]
     shortlist.sort(key=lambda pair: -pair[0])
 
+    import numpy as np
+
     selected = []
-    selected_vecs = []
-    used = set()
+    used = np.zeros(len(shortlist), dtype=bool)
     cat_counts = {}
     recent_cats = []
     recent_brands = []
     soft_share = {'outerwear': 0.30, 'pants': 0.28, 'knits': 0.20, 'tops': 0.20, 'accessories': 0.10, 'other': 0.08}
 
+    short_vecs = None
+    max_recent_sims = None
+    if vectors is not None and len(shortlist):
+        vids = [it.get('id') for _, it in shortlist]
+        if all(vid is not None and vid < len(vectors) for vid in vids):
+            short_vecs = np.asarray(vectors[vids], dtype=np.float32)
+            # Track rolling max cosine similarity against the last 10 selected cards via vectorized matvec.
+            sim_ring = np.full((10, len(shortlist)), -1.0, dtype=np.float32)
+            max_recent_sims = np.full(len(shortlist), -1.0, dtype=np.float32)
+
     target_n = min(limit, len(shortlist))
-    for _ in range(target_n):
+    for step in range(target_n):
         best_i = None
         best_val = -1e9
         n_so_far = max(len(selected), 1)
+        last_cat = recent_cats[-1] if (recent_cats and len(recent_cats) >= max_cat_run and all(c == recent_cats[-1] for c in recent_cats[-max_cat_run:])) else None
+        last_brand = recent_brands[-1] if (recent_brands and len(recent_brands) >= max_brand_run and recent_brands[-1] and all(b == recent_brands[-1] for b in recent_brands[-max_brand_run:])) else None
+        inv_denom = 3.5 / (1.0 - mmr_threshold)
+
         for i, (norm_s, item) in enumerate(shortlist):
-            if i in used:
+            if used[i]:
                 continue
             cat = item.get('category') or 'other'
             brand = (item.get('brand') or '').strip().lower()
             penalty = 0.0
-            if recent_cats and len(recent_cats) >= max_cat_run and all(c == cat for c in recent_cats[-max_cat_run:]):
+            if last_cat is not None and cat == last_cat:
                 penalty += 2.0
-            if brand and recent_brands and len(recent_brands) >= max_brand_run and all(b == brand for b in recent_brands[-max_brand_run:]):
+            if last_brand is not None and brand == last_brand:
                 penalty += 0.65
-            share = cat_counts.get(cat, 0) / n_so_far
-            cap = soft_share.get(cat, 0.18)
-            if len(selected) >= 3 and share > cap:
-                penalty += 5.0 * (share - cap)
-            if vectors is not None and selected_vecs:
-                vid = item.get('id')
-                if vid is not None and vid < len(vectors):
-                    v = vectors[vid]
-                    # Penalize near-duplicate photos or repeated Photoroom seller backdrops in recent cards.
-                    max_sim = max(float(v @ sv) for sv in selected_vecs[-10:])
-                    if max_sim > mmr_threshold:
-                        penalty += 3.5 * (max_sim - mmr_threshold) / (1.0 - mmr_threshold)
+            if step >= 3:
+                share = cat_counts.get(cat, 0) / n_so_far
+                cap = soft_share.get(cat, 0.18)
+                if share > cap:
+                    penalty += 5.0 * (share - cap)
+            if max_recent_sims is not None:
+                ms = float(max_recent_sims[i])
+                if ms > mmr_threshold:
+                    penalty += inv_denom * (ms - mmr_threshold)
             val = norm_s - penalty
             if val > best_val:
                 best_val = val
                 best_i = i
         if best_i is None:
             break
-        used.add(best_i)
+        used[best_i] = True
         _, chosen = shortlist[best_i]
         selected.append(chosen)
-        if vectors is not None and chosen.get('id') is not None and chosen['id'] < len(vectors):
-            selected_vecs.append(vectors[chosen['id']])
+        if short_vecs is not None:
+            sim_ring[step % 10] = short_vecs @ short_vecs[best_i]
+            max_recent_sims = sim_ring.max(axis=0)
         cat = chosen.get('category') or 'other'
         brand = (chosen.get('brand') or '').strip().lower()
         cat_counts[cat] = cat_counts.get(cat, 0) + 1

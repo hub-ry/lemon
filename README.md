@@ -55,3 +55,17 @@ python3 benchmark_bg_strip.py
 - **Deterministic Stage-0 filter:** Cuts 527 Dec 23 items to 111 valid under-`$40` in-size items (`18/111` likes, `16.2%` base rate) before any vision model runs; now defaults to category-aware price bands (`tops <= $55`, `knits <= $75`, `pants <= $95`, `outerwear <= $180`).
 - **4-pillar critic (`discovery_lab/expert.py`):** On the top 37 ranked items from that 111-item pool (`10/37` liked, `27.0%` subset base rate), recommended 5 items (`4 BUY`, `1 MAYBE`) and passed on 32; `4/5` recommendations were real Dec 23 likes (`80%` precision, `4/10` recall; small sample `n = 37`, needs a fresh cohort).
 - **Within noise (inconclusive at n=527):** Online order replay (`0.728 -> 0.737`), last-40 weighting (`0.725`), and offline bandit replay (`47` vs `51` likes of `105`).
+
+## Complete production pipeline ablation & scaling (`discovery_lab/benchmark_pipeline.py`)
+
+Evaluating the full production stack (`Dec 19` train -> `Dec 23` test; brand medians computed strictly on `Dec 19` to prevent leakage):
+
+- **Learned 5-fold OOF meta-stacker (replaces hand-tuned weights in `lemon_app/catalog.py`):**
+  - Standardized coefficients on `Dec 19`: `taste_nobg = +1.041`, `inspo_maxpool = +0.182`, `deal_boost = -0.013` (raw: `w_taste = +1.073`, `w_inspo = +2.722`, `w_deal = -0.072`).
+  - Hand-tuned weights (`0.65 * taste + 3.2 * inspo + deal`) over-weighted Inspo and **hurt** full-test AUC (`0.747 -> 0.736`) and diversified `L@30` (`16/30`). Replacing them with OOF-learned weights restored `L@30` to **`19/30` (`63.3%`)** while cutting max-category concentration from **`23/30` jackets -> `10/30` across 5 categories**.
+  - On the **Stage-0 in-size + Smart-bands pool** (`n = 198`, `44` likes, `22.2%` base rate): `combo_raw` got `0.737` AUC (`14/30` likes, `24/30` jackets); `combo_nobg` reached `0.770` AUC (`18/30`); `nobg + deal_boost` reached `0.782` AUC; `learned + diversify` held `17/30` likes (`56.7%`) while cutting jackets to `13/30`.
+- **Diversification & multi-interest scaling (vectorized rolling-window MMR in `discovery_ops.py`):**
+  - `N = 1,000`: `5.9 MB` vectors, `0.7 ms` multi-interest, **`10.3 ms`** `diversify_feed(limit=80)` (down from `182.3 ms` pre-vectorization).
+  - `N = 10,000`: `58.6 MB` vectors, `6.8 ms` multi-interest, **`37.1 ms`** `diversify_feed(limit=80)`.
+  - `N = 100,000`: `585.9 MB` vectors, `98.9 ms` multi-interest, **`158.0 ms`** `diversify_feed(limit=80)` (beyond ~100K items, move candidate generation to an ANN index like `faiss`/`pgvector` and keep `diversify_feed` on the top-K shortlist).
+- **Remaining gap:** All offline metrics above still share the single held-out `Dec 23` test day (`n = 527`). Publishing blind ratings on fresh cohorts (`dec29`+) via the **Blind Eval** tab is the next required validation step.

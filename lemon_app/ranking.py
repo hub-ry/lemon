@@ -183,7 +183,8 @@ class FeedEngine:
                 if include_terms:
                     rank_score += 0.9 * (exact_hits / len(include_terms)) + 0.35 * min(exp_hits, 3)
             else:
-                rank_score = 0.65 * it['taste_score'] + 3.2 * inspo_sim + deal_boost
+                rw = self.catalog.rank_weights
+                rank_score = rw['taste'] * it['taste_score'] + rw['inspo'] * inspo_sim + rw['deal'] * deal_boost
                 if active_thread:
                     t_hits = sum(1 for w in thread_words if w in hay)
                     rank_score = 0.50 * rank_score + 1.15 * min(t_hits, 3)
