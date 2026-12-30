@@ -250,6 +250,11 @@ class VisionProviders:
         out_path = self.mannequin_cache / f'{m_key}.png'
         if out_path.is_file():
             return {'ok': True, 'mannequin_url': f'/photo/mannequin/{m_key}.png', 'cached': True, 'closet_ids': closet_ids, 'backend': active_backend, 'seconds': 0.0}
+        if use_bfl:
+            # A past BFL failure may have left a Gemini render; reuse it instead of paying twice.
+            fb_key = self.mannequin_cache_key(lk, closet_ids, backend='gemini_31_lite', shoe_style=shoe_style)
+            if (self.mannequin_cache / f'{fb_key}.png').is_file():
+                return {'ok': True, 'mannequin_url': f'/photo/mannequin/{fb_key}.png', 'cached': True, 'closet_ids': closet_ids, 'backend': 'gemini_31_lite', 'seconds': 0.0}
         if not self.api_key and not use_bfl:
             return {'ok': False, 'error': 'Offline demo mode: set GEMINI_API_KEY or BFL_API_KEY in .env to render try-on.'}
 
