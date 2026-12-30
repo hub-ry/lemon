@@ -431,7 +431,7 @@ def diversify_feed(scored_items, limit=80, max_cat_run=1, max_brand_run=1, vecto
     cat_counts = {}
     recent_cats = []
     recent_brands = []
-    soft_share = {'outerwear': 0.42, 'knits': 0.25, 'accessories': 0.14, 'tops': 0.11, 'pants': 0.08, 'other': 0.06}
+    soft_share = {'outerwear': 0.36, 'knits': 0.25, 'accessories': 0.14, 'tops': 0.14, 'pants': 0.11, 'other': 0.06}
 
     short_vecs = None
     max_recent_sims = None

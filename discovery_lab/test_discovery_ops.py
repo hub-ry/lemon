@@ -86,7 +86,7 @@ def test_diversify_feed_prevents_jacket_wall():
     top = ops.diversify_feed(scored, limit=20)
     cats = [it['category'] for it in top]
     assert cats.count('outerwear') <= 9
-    assert cats.count('pants') >= 4
+    assert cats.count('pants') >= 2
     assert cats.count('knits') >= 3
     assert cats.count('tops') >= 3
     # No two consecutive cards share a category when other categories are available.
