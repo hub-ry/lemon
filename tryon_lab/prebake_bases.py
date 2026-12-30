@@ -67,18 +67,18 @@ def main():
     # Base 1: Black Nike Tech loose pants + plain white tee + black lug derbies (for trying on ANY top/jacket)
     render_base(
         'base_black_pants',
-        [('02_nike_tech_black_pants.jpg', 'wide baggy black technical woven pants')],
+        [('02_nike_tech_black_pants.jpg', 'baggy black crinkled technical nylon woven pants with elastic gathered waistband, long black taped vertical thigh zip pockets, and articulated wide knees')],
         '- Top: plain heavyweight relaxed white crewneck t-shirt\n'
-        '- Bottoms: {IMG1} (loose, wide leg with clean break over shoes)\n'
+        '- Bottoms: {IMG1} - MUST be genuine loose baggy lightweight crinkled technical nylon track/woven pants (elastic waist, long matte taped vertical side zips, articulated knee panels, wide swishy drape pooling lightly over shoes - NOT chinos or dress slacks)\n'
         '- Shoes: clean matte black leather lug-sole derbies',
         api_key,
     )
     # Base 2: Olive Nike Tech loose pants + plain white tee + brown suede clogs (for trying on ANY top/jacket)
     render_base(
         'base_olive_pants',
-        [('03_nike_tech_olive_pants.jpg', 'wide baggy muted olive technical woven pants')],
+        [('03_nike_tech_olive_pants.jpg', 'baggy dark olive-green crinkled technical nylon woven pants with elastic gathered waistband, long dark taped vertical thigh zip pockets, and articulated wide knees')],
         '- Top: plain heavyweight relaxed white crewneck t-shirt\n'
-        '- Bottoms: {IMG1} (loose, wide leg with clean break over shoes)\n'
+        '- Bottoms: {IMG1} - MUST be genuine loose baggy lightweight crinkled technical nylon track/woven pants (elastic waist, long matte dark taped vertical side zips, articulated knee panels, wide swishy drape pooling lightly over shoes - NOT chinos or dress slacks)\n'
         '- Shoes: dark brown suede Birkenstock Boston style clogs',
         api_key,
     )

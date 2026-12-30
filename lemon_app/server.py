@@ -667,17 +667,15 @@ class LemonState:
         }.get(category, 'Outfits')
 
     def suggest_closet_pairings(self, item):
-        """Pick complementary real closet items without loud patterns that bleed into the featured piece."""
+        """Pick 1 complementary closet anchor so single-garment try-on hits a pre-baked NB Pro base."""
         cat = item['category']
         title_l = (item['title'] or '').lower()
         is_olive = any(w in title_l for w in ('olive', 'green', 'moss', 'sage', 'khaki'))
         if cat == 'pants':
             return ['charcoal_snap'] if 'charcoal_snap' in self.closet_by_id else ['duluth_henley']
-        if cat == 'outerwear':
-            return ['duluth_henley', 'tech_black_pants' if is_olive else 'tech_olive_pants']
-        if cat in ('knits', 'tops'):
+        if cat in ('outerwear', 'knits', 'tops'):
             return ['tech_black_pants' if is_olive else 'tech_olive_pants']
-        return ['charcoal_snap', 'tech_black_pants']
+        return ['tech_black_pants']
 
     def get_or_build_snapshot(self, item_id):
         it = self.by_id[item_id]
@@ -793,7 +791,7 @@ class LemonState:
             }
 
     def _mannequin_key(self, listing_key, closet_ids, backend='gemini'):
-        raw = f"v5|{backend}|{listing_key or 'closet_only'}|{'+'.join(sorted(closet_ids))}"
+        raw = f"v6|{backend}|{listing_key or 'closet_only'}|{'+'.join(sorted(closet_ids))}"
         return hashlib.sha256(raw.encode()).hexdigest()[:18]
 
     def _call_bfl_klein(self, prompt, img_b64_list, width=768, height=1152, endpoint='https://api.bfl.ai/v1/flux-2-klein-4b'):
