@@ -41,6 +41,9 @@ class LemonApp:
         self.store = ProspectStore(db_path=db_path)
         self.catalog = CatalogIndex(self.style_cfg, demo=demo, demo_dir=demo_dir)
         self.feed = FeedEngine(self.catalog, self.store, self.style_cfg)
+        # Demo verdicts and renders must never land in the real caches.
+        demo_cache = Path(demo_dir or ROOT / '.cache/demo_images')
+        cache_dirs = {'snapshot_cache': demo_cache / 'snapshots', 'mannequin_cache': demo_cache / 'mannequins'} if demo else {}
         self.providers = VisionProviders(
             self.catalog,
             self.store,
@@ -48,6 +51,7 @@ class LemonApp:
             api_key='' if demo else load_optional_env('GEMINI_API_KEY'),
             bfl_key='' if demo else load_optional_env('BFL_API_KEY'),
             bible=BIBLE_PATH.read_text() if BIBLE_PATH.is_file() else '',
+            **cache_dirs,
         )
 
     def reload_catalog(self):
