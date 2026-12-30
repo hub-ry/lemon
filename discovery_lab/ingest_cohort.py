@@ -208,15 +208,32 @@ def encode_both_encoders(rows, strip_bg=False):
     return siglip_x, moda_x
 
 
-def load_historical_train(strip_bg=True):
-    """Return historical rated vectors + labels + seen keys/digests (aligned with bg-strip mode)."""
-    photos = np.load(OUT / 'photos.npz')
+def resolve_embedding_mode(strip_bg=True, cache_dir=OUT, has_rembg=None):
+    """Resolve one consistent embedding mode ('nobg' or 'raw') for both historical training and fresh ingest."""
+    if not strip_bg:
+        return 'raw'
+    cache_path = Path(cache_dir)
+    if not ((cache_path / 'siglip_nobg.npz').is_file() and (cache_path / 'moda_nobg.npz').is_file()):
+        return 'raw'
+    if has_rembg is None:
+        try:
+            import rembg  # noqa: F401
+            has_rembg = True
+        except ImportError:
+            has_rembg = False
+    return 'nobg' if has_rembg else 'raw'
+
+
+def load_historical_train(strip_bg=True, cache_dir=OUT):
+    """Return historical rated vectors + labels + seen keys/digests (aligned with resolved mode)."""
+    cache_path = Path(cache_dir)
+    photos = np.load(cache_path / 'photos.npz')
     hist_rows = json.loads(str(photos['rows']))
-    use_nobg = strip_bg and (OUT / 'siglip_nobg.npz').is_file() and (OUT / 'moda_nobg.npz').is_file()
+    use_nobg = strip_bg and (cache_path / 'siglip_nobg.npz').is_file() and (cache_path / 'moda_nobg.npz').is_file()
     sig_file = 'siglip_nobg.npz' if use_nobg else 'siglip.npz'
     mod_file = 'moda_nobg.npz' if use_nobg else 'moda.npz'
-    siglip_hist = normalize(np.load(OUT / sig_file)['x'])
-    moda_hist = normalize(np.load(OUT / mod_file)['x'])
+    siglip_hist = normalize(np.load(cache_path / sig_file)['x'])
+    moda_hist = normalize(np.load(cache_path / mod_file)['x'])
     combo_hist = normalize(np.hstack([siglip_hist, moda_hist]))
     y_hist = np.array([int(r['label'] == 1) for r in hist_rows])
     seen_keys = {r['listing_key'] for r in hist_rows}
@@ -235,14 +252,10 @@ def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=Tru
     if not raw_records:
         raise SystemExit(f'No JSON records found in {input_path}')
 
-    # Keep fresh cohort and historical training vectors in the exact same embedding space.
-    if strip_bg:
-        try:
-            import rembg  # noqa: F401
-        except ImportError:
-            strip_bg = False
-
-    siglip_hist, moda_hist, combo_hist, y_hist, seen_keys, seen_digests = load_historical_train(strip_bg=strip_bg)
+    # Resolve one mode up front so historical training and fresh ingest never mix raw and nobg spaces.
+    use_nobg = resolve_embedding_mode(strip_bg=strip_bg, cache_dir=OUT) == 'nobg'
+    strip_bg = use_nobg
+    siglip_hist, moda_hist, combo_hist, y_hist, seen_keys, seen_digests = load_historical_train(strip_bg=use_nobg)
 
     # Deduplicate by listing_key and normalized URL, excluding any historically voted item
     unique = []

@@ -163,7 +163,7 @@ def _pct_summary(times_ms):
 
 def run_scaling_benchmark(real_vecs, real_anchors):
     """Benchmark warm-up + p50/p95/p99 latency & peak memory on realistic perturbed catalog embeddings."""
-    print('=== Realistic-Distribution Scaling Benchmark (3 warmups, 15 runs, p50/p95/p99) ===')
+    print('=== Realistic-Distribution Scaling Benchmark (5 warmups, 100 runs <=10K / 15 runs 100K) ===')
     rng = np.random.default_rng(42)
     cats = ['outerwear', 'pants', 'knits', 'tops', 'accessories']
     brands = [f'Brand{i}' for i in range(60)]
@@ -180,11 +180,11 @@ def run_scaling_benchmark(real_vecs, real_anchors):
             for i in range(n)
         ]
 
-        for _ in range(3):
+        for _ in range(5):
             diversify_feed(scored, limit=80, vectors=vecs)
 
         mi_times, div_times = [], []
-        runs = 15 if n <= 10_000 else 7
+        runs = 100 if n <= 10_000 else 15
         for _ in range(runs):
             t0 = time.perf_counter()
             _ = multi_interest_scores(vecs, anchors, top_m=3)
@@ -206,15 +206,55 @@ def run_scaling_benchmark(real_vecs, real_anchors):
         vec_mb = vecs.nbytes / (1024 * 1024)
         peak_mb = peak_bytes / (1024 * 1024)
         print(
-            f'  N={n:7,d} | vecs={vec_mb:5.1f} MB | peak_alloc={peak_mb:5.1f} MB | '
+            f'  N={n:7,d} ({runs:3d} runs) | vecs={vec_mb:5.1f} MB | peak_alloc={peak_mb:5.1f} MB | '
             f'multi_interest p50={mi50:5.1f}ms p95={mi95:5.1f}ms | '
             f'diversify p50={d50:5.1f}ms p95={d95:5.1f}ms p99={d99:5.1f}ms'
         )
     print()
 
 
-def run_http_benchmark():
-    """Benchmark actual end-to-end HTTP GET /api/feed sequential and 8-way concurrent latency."""
+def run_dec29_full_eval():
+    """Evaluate frozen base models vs. full production OOF ranker and post-diversity feed on untouched dec29."""
+    from lemon_app.server import LemonApp
+
+    app = LemonApp(demo=False)
+    cat = app.catalog
+    votes = app.store.get_cohort_votes_map('dec29')
+    if not votes:
+        return
+    y, items_sub, s_sig, s_mod, s_cmb, s_inspo, s_prod = [], [], [], [], [], [], []
+    for idx, it in enumerate(cat.items):
+        if it.get('cohort') != 'dec29':
+            continue
+        v = votes.get(it['listing_key'])
+        if isinstance(v, dict):
+            v = v.get('label')
+        if v not in (-1, 1):
+            continue
+        y.append(1 if v == 1 else 0)
+        items_sub.append(it)
+        s_sig.append(float(it.get('frozen_siglip', 0.0)))
+        s_mod.append(float(it.get('frozen_moda', 0.0)))
+        cmb = float(it.get('taste_score', 0.0))
+        ins = float(cat.inspo_affinity[idx]) if idx < len(cat.inspo_affinity) else 0.0
+        deal = float((it.get('deal') or {}).get('boost', 0.0))
+        s_cmb.append(cmb)
+        s_inspo.append(ins)
+        s_prod.append(combine_rank_score(cmb, ins, deal, cat.rank_weights))
+
+    y = np.array(y)
+    print(f'=== Full Production Pipeline on Untouched dec29 Blind Cohort (n={len(y)}, likes={y.sum()}, base={y.mean()*100:.2f}%) ===')
+    eval_ranker('1. inspo_maxpool only', y, np.array(s_inspo), items_sub)
+    eval_ranker('2. frozen_siglip', y, np.array(s_sig), items_sub)
+    eval_ranker('3. frozen_moda', y, np.array(s_mod), items_sub)
+    eval_ranker('4. frozen_combo (taste)', y, np.array(s_cmb), items_sub)
+    eval_ranker('5. full_prod (OOF weights)', y, np.array(s_prod), items_sub)
+    eval_ranker('6. full_prod + diversify', y, np.array(s_prod), items_sub, diversify=True, vectors=cat.vectors)
+    print()
+
+
+def run_http_benchmark(seq_n=1000, conc_n=1000):
+    """Benchmark actual end-to-end HTTP GET /api/feed sequential and 8-way concurrent tail latency."""
     from lemon_app.server import create_server
 
     server, _ = create_server(port=0, demo=False)
@@ -223,30 +263,33 @@ def run_http_benchmark():
     t.start()
     url = f'http://127.0.0.1:{port}/api/feed?max_price=bands'
     try:
-        for _ in range(3):
-            urllib.request.urlopen(url, timeout=10).read()
+        for _ in range(10):
+            with urllib.request.urlopen(url, timeout=10) as resp:
+                resp.read()
 
         seq_ms = []
-        for _ in range(30):
+        for _ in range(seq_n):
             t0 = time.perf_counter()
-            urllib.request.urlopen(url, timeout=10).read()
+            with urllib.request.urlopen(url, timeout=10) as resp:
+                resp.read()
             seq_ms.append((time.perf_counter() - t0) * 1000)
         s50, s95, s99 = _pct_summary(seq_ms)
 
         def fetch_one(_):
             t0 = time.perf_counter()
-            urllib.request.urlopen(url, timeout=10).read()
+            with urllib.request.urlopen(url, timeout=10) as resp:
+                resp.read()
             return (time.perf_counter() - t0) * 1000
 
         t_start = time.perf_counter()
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-            conc_ms = list(pool.map(fetch_one, range(40)))
+            conc_ms = list(pool.map(fetch_one, range(conc_n)))
         wall_s = time.perf_counter() - t_start
         c50, c95, c99 = _pct_summary(conc_ms)
         rps = len(conc_ms) / wall_s
         print('=== End-to-End HTTP GET /api/feed Benchmark (live catalog) ===')
-        print(f'  Sequential (30 reqs):    p50={s50:5.1f}ms  p95={s95:5.1f}ms  p99={s99:5.1f}ms')
-        print(f'  8-Concurrent (40 reqs):  p50={c50:5.1f}ms  p95={c95:5.1f}ms  p99={c99:5.1f}ms  throughput={rps:5.1f} req/s')
+        print(f'  Sequential ({seq_n} reqs):    p50={s50:5.1f}ms  p95={s95:5.1f}ms  p99={s99:5.1f}ms')
+        print(f'  8-Concurrent ({conc_n} reqs):  p50={c50:5.1f}ms  p95={c95:5.1f}ms  p99={c99:5.1f}ms  throughput={rps:5.1f} req/s')
     finally:
         server.shutdown()
         server.server_close()
@@ -254,5 +297,6 @@ def run_http_benchmark():
 
 if __name__ == '__main__':
     cmb_raw, inspo_mat = run_ablation()
+    run_dec29_full_eval()
     run_scaling_benchmark(cmb_raw, inspo_mat)
     run_http_benchmark()

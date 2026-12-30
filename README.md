@@ -58,19 +58,22 @@ python3 benchmark_bg_strip.py
 
 ## Fresh unseen cross-marketplace blind evaluation (`dec29`, `n = 1,894`, complete)
 
-All models below were trained **only** on Dec 19-23 Depop/Vinted votes (`n = 1,292`) and frozen before scraping **1,929 unseen Grailed listings** (`dec29`). Every in-size item (**`n = 1,894`**) was blindly rated (`171` likes, **`9.03%`** strict "standout piece" base rate) across a 4-arm randomized interleaved queue (`siglip`, `moda`, `combo`, `random`) with scores hidden:
+All models below were trained **only** on Dec 19-23 Depop/Vinted votes (`n = 1,292`) and frozen before scraping **1,929 unseen Grailed listings** (`dec29`). Every in-size item (**`n = 1,894`**) was blindly rated (`171` likes, **`9.03%`** strict "standout piece" base rate) with scores hidden:
 
-| Frozen Model (zero retraining) | ROC-AUC | Avg Precision | NDCG@20 | Likes@20 | Likes@50 |
-|---|---:|---:|---:|---:|---:|
-| **MODA (fashion-tuned SigLIP)** | **`0.8180`** | **`0.4430`** | **`0.8787`** | **`17/20` (85%)** | **`33/50` (66%)** |
-| **SigLIP + MODA combo** | `0.8121` | `0.4394` | `0.8257` | `16/20` (80%) | `33/50` (66%) |
-| **Vanilla SigLIP** | `0.8037` | `0.4154` | `0.7918` | `15/20` (75%) | `30/50` (60%) |
-| *Random baseline (`9.03%`)* | *`0.5000`* | *`0.0903`* | - | *`1.8/20`* | *`4.5/50`* |
+| Ranker on untouched `dec29` (`n = 1,894`, zero retraining) | ROC-AUC | Avg Precision | NDCG@20 | Likes@20 | Likes@50 | Top-30 Outerwear |
+|---|---:|---:|---:|---:|---:|---:|
+| **Full production (OOF weights: combo + inspo + deal)** | `0.8173` | **`0.4613`** | `0.8777` | **`17/20` (85%)** | **`36/50` (72%)** | `25/30` |
+| **Full production + `diversify_feed` (Explore live feed)** | - | - | - | `16/20` (80%) | `27/50` (54%) | **`8/30` (5 cats)** |
+| **MODA (fashion-tuned SigLIP)** | **`0.8180`** | `0.4430` | **`0.8787`** | **`17/20` (85%)** | `33/50` (66%) | `25/30` |
+| **SigLIP + MODA combo (`taste_score`)** | `0.8121` | `0.4394` | `0.8257` | `16/20` (80%) | `33/50` (66%) | `27/30` |
+| **Vanilla SigLIP** | `0.8037` | `0.4154` | `0.7918` | `15/20` (75%) | `30/50` (60%) | `25/30` |
+| **Inspo top-3 maxpool only (52 photos, 0 votes)** | `0.6887` | `0.2409` | `0.4859` | `10/20` (50%) | `23/50` (46%) | `29/30` |
+| *Random baseline (`9.03%`)* | *`0.5000`* | *`0.0903`* | - | *`1.8/20`* | *`4.5/50`* | - |
 
-- **9.4x precision lift at top 20 (`17/20` standout likes vs. `9.03%` base rate)** and **7.3x lift at top 50 (`33/50`)** with zero-shot cross-marketplace generalization from Depop/Vinted to Grailed.
+- **Full production stack vs. single classifiers:** Combining frozen embeddings, 52 saved inspo photos, and deal ratio via unclipped OOF weights lifted AP (`0.4430 -> 0.4613`) and Likes@50 (`33/50 -> 36/50`, 8.0x lift). Adding `diversify_feed` explicitly trades top-of-feed precision (`24/30 -> 19/30`, still 7.0x lift) to cut outerwear concentration from `25/30` down to `8/30` across all 5 categories.
 - **Statistically significant MODA > SigLIP win (`n = 1,894`):** Paired bootstrap 95% CI on ROC-AUC is **`+0.0144 [+0.0006, +0.0274]`** (strictly above zero); NDCG@20 delta is `+0.0869 [-0.0665, +0.2552]`.
-- **Randomized blind arm hit rates across all 1,894 items:** `combo` `10.6%` (`50/473`), `moda` `10.1%` (`48/474`), `siglip` `9.9%` (`47/474`) vs. `random` `5.5%` (`26/473`).
-- **Per-category blind like rates (`dec29`):** Outerwear **`20.1%`** (`90/448`), Accessories **`9.7%`** (`14/144`), Knits **`8.5%`** (`36/423`), Pants **`3.6%`** (`19/532`), Tops **`3.5%`** (`12/347`). Secondhand pants are kept opt-in via the `Pants` filter pill, while Explore caps outerwear at `<= 25%` so knits, tops, and accessories stay evenly represented.
+- **Queue randomization note:** During `dec29` labeling, the 4-arm interleaved queue drafted in a fixed order (`siglip`, `moda`, `combo`, `random`), giving earlier arms first pick on overlapping listings; because every eligible item was eventually rated (`n = 1,894`), the complete-cohort ROC-AUC / AP / Likes@K metrics above are unaffected. `lemon_app/ranking.py` now uses seeded **Team Draft Interleaving** (shuffling arm draft order each round) for future blind cohorts.
+- **Per-category blind like rates (`dec29`):** Outerwear **`20.1%`** (`90/448`), Accessories **`9.7%`** (`14/144`), Knits **`8.5%`** (`36/423`), Pants **`3.6%`** (`19/532`), Tops **`3.5%`** (`12/347`). Secondhand pants stay opt-in via the `Pants` filter pill, while Explore applies a **soft outerwear penalty** (`8.0 * (share - 0.24)`) once outerwear share exceeds `24%` so knits, tops, and accessories stay represented.
 
 ## Offline pipeline ablation, scaling & HTTP latency (`discovery_lab/benchmark_pipeline.py`)
 
@@ -78,13 +81,13 @@ Evaluating the shared static ranking stack (`Dec 19` train -> `Dec 23` test; bra
 
 - **Shared unclipped 5-fold OOF meta-ranker (`discovery_ops.fit_meta_ranker` / `combine_rank_score`, used identically in `lemon_app` and benchmarks):**
   - Standardized coefficients on `Dec 19`: `taste_nobg = +1.041`, `inspo_maxpool = +0.182`, `deal_boost = -0.013` (raw unclipped: `w_taste = +1.0726`, `w_inspo = +2.7219`, `w_deal = -0.0720`).
-  - Replacing earlier hand-tuned weights (`0.65 * taste + 3.2 * inspo + deal`, which hurt full-test AUC `0.747 -> 0.736`) with shared OOF weights restored diversified `L@30` to **`19/30` (`63.3%`)** while cutting max-category concentration from **`23/30` jackets -> `10/30` across 5 categories**.
-  - On the **Stage-0 in-size + Smart-bands pool** (`n = 198`, `44` likes, `22.2%` base rate): `combo_raw` got `0.737` AUC (`14/30` likes, `24/30` jackets); `combo_nobg` reached `0.770` AUC (`18/30`); `nobg + deal_boost` reached `0.782` AUC; `learned_prod + diversify` held `17/30` likes (`56.7%`) while cutting jackets to `13/30`.
-- **Realistic-distribution scaling (3 warm-ups, 15 timed runs, bootstrapped real embeddings, separate `tracemalloc` peak pass):**
-  - `N = 1,000`: `5.9 MB` vectors, `2.5 MB` peak alloc, `multi_interest` `p50=0.5ms / p95=0.7ms`, `diversify_feed(limit=80)` **`p50=10.4ms / p95=10.5ms / p99=10.5ms`**.
-  - `N = 10,000`: `58.6 MB` vectors, `4.6 MB` peak alloc, `multi_interest` `p50=6.7ms / p95=7.0ms`, `diversify_feed(limit=80)` **`p50=16.9ms / p95=22.2ms / p99=31.2ms`**.
-  - `N = 100,000`: `585.9 MB` vectors, `44.8 MB` peak alloc, `multi_interest` `p50=67.8ms / p95=76.9ms`, `diversify_feed(limit=80)` **`p50=142.6ms / p95=146.6ms / p99=147.3ms`** (beyond ~100K items, move candidate generation to an ANN index like `faiss`/`pgvector` and keep `diversify_feed` on the top-K shortlist).
-- **End-to-end live HTTP `GET /api/feed?max_price=bands` (3,221 real items):**
-  - Sequential (30 reqs): **`p50=18.9ms / p95=21.2ms / p99=21.9ms`**.
-  - 8 concurrent workers (40 reqs): **`p50=127.8ms / p95=200.3ms / p99=482.1ms`**, **`51.3 req/s`**.
+  - Replacing earlier hand-tuned weights (`0.65 * taste + 3.2 * inspo + deal`, which hurt full-test AUC `0.747 -> 0.736`) with shared OOF weights held diversified `L@30` at **`18/30` (`60.0%`)** while cutting outerwear concentration from **`23/30` -> `9/30` across 5 categories**.
+  - On the **Stage-0 in-size + Smart-bands pool** (`n = 198`, `44` likes, `22.2%` base rate): `combo_raw` got `0.737` AUC (`14/30` likes, `24/30` jackets); `combo_nobg` reached `0.770` AUC (`18/30`); `nobg + deal_boost` reached `0.782` AUC; `learned_prod + diversify` held `14/30` likes (`46.7%`) while cutting outerwear from `24/30 -> 11/30`.
+- **Realistic-distribution scaling (5 warm-ups, 100 timed runs at `N <= 10K` / 15 at `100K`, bootstrapped real embeddings, separate `tracemalloc` peak pass):**
+  - `N = 1,000`: `5.9 MB` vectors, `2.5 MB` peak alloc, `multi_interest` `p50=0.6ms / p95=1.0ms`, `diversify_feed(limit=80)` **`p50=10.1ms / p95=11.2ms / p99=15.1ms`**.
+  - `N = 10,000`: `58.6 MB` vectors, `4.6 MB` peak alloc, `multi_interest` `p50=6.9ms / p95=7.3ms`, `diversify_feed(limit=80)` **`p50=16.8ms / p95=34.3ms / p99=42.2ms`**.
+  - `N = 100,000`: `585.9 MB` vectors, `44.8 MB` peak alloc, `multi_interest` `p50=70.2ms / p95=77.9ms`, `diversify_feed(limit=80)` **`p50=147.1ms / p95=175.0ms / p99=198.1ms`** (beyond ~100K items, move candidate generation to an ANN index like `faiss`/`pgvector` and keep `diversify_feed` on the top-K shortlist).
+- **End-to-end live HTTP `GET /api/feed?max_price=bands` (3,221 real items, WAL + explicit SQLite close + `request_queue_size=128`):**
+  - Sequential (**1,000 reqs**): **`p50=20.1ms / p95=26.5ms / p99=43.9ms`**.
+  - 8 concurrent workers (**1,000 reqs**): **`p50=143.1ms / p95=186.2ms / p99=213.4ms`**, **`54.5 req/s`** (0 errors/timeouts).
 - **Remaining gap:** Multi-user generalization (beyond a single user) and longitudinal post-purchase wear outcomes remain future work.

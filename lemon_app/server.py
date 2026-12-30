@@ -254,9 +254,15 @@ def make_handler(app: LemonApp):
     return Handler
 
 
+class _LemonHTTPServer(ThreadingHTTPServer):
+    # Default ThreadingHTTPServer backlog is 5, which drops connections under concurrent bursts.
+    request_queue_size = 128
+    daemon_threads = True
+
+
 def create_server(port=8767, demo=False, db_path=DB_PATH, demo_dir=None):
     app = LemonApp(demo=demo, db_path=db_path, demo_dir=demo_dir)
-    return ThreadingHTTPServer(('127.0.0.1', port), make_handler(app)), app
+    return _LemonHTTPServer(('127.0.0.1', port), make_handler(app)), app
 
 
 def serve(port, demo=False):

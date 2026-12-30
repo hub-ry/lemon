@@ -88,3 +88,14 @@ def test_stage0_catches_title_inseam_when_size_is_bare_waist():
         'size': 'W34',
     }) is None
 
+
+def test_resolve_embedding_mode_never_mixes_spaces(tmp_path):
+    # Even when rembg is installed, missing historical nobg caches must resolve to 'raw' for both train and ingest.
+    assert ic.resolve_embedding_mode(strip_bg=True, cache_dir=tmp_path, has_rembg=True) == 'raw'
+    (tmp_path / 'siglip_nobg.npz').write_bytes(b'x')
+    assert ic.resolve_embedding_mode(strip_bg=True, cache_dir=tmp_path, has_rembg=True) == 'raw'
+    (tmp_path / 'moda_nobg.npz').write_bytes(b'x')
+    assert ic.resolve_embedding_mode(strip_bg=True, cache_dir=tmp_path, has_rembg=True) == 'nobg'
+    assert ic.resolve_embedding_mode(strip_bg=True, cache_dir=tmp_path, has_rembg=False) == 'raw'
+    assert ic.resolve_embedding_mode(strip_bg=False, cache_dir=tmp_path, has_rembg=True) == 'raw'
+

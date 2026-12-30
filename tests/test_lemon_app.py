@@ -164,6 +164,35 @@ def test_sold_items_hidden_from_explore_and_scrape_plan_builds(tmp_path):
     assert all(q['sort'] == 'newest' for q in plan)
 
 
+def test_blind_queue_team_draft_interleaving_unbiased(tmp_path):
+    app = LemonApp(demo=True, db_path=tmp_path / 'blind.sqlite', demo_dir=tmp_path / 'imgs')
+    # Build a synthetic cohort where all three models agree identically on ranking order.
+    app.catalog.cohorts = [{'cohort_id': 'fair_test'}]
+    base_item = dict(app.catalog.items[0])
+    app.catalog.items = []
+    for i in range(40):
+        it = dict(base_item)
+        it.update({
+            'id': i,
+            'listing_key': f'fair:{i}',
+            'cohort': 'fair_test',
+            'in_size_ok': True,
+            'price': 40.0,
+            'category': 'outerwear',
+            'frozen_siglip': float(40 - i),
+            'frozen_moda': float(40 - i),
+            'frozen_combo': float(40 - i),
+        })
+        app.catalog.items.append(it)
+
+    q1 = app.feed.get_blind_queue(cohort_id='fair_test', limit=40)
+    q2 = app.feed.get_blind_queue(cohort_id='fair_test', limit=40)
+    # Deterministic across calls, and first pick in each 4-item round is not always siglip.
+    assert [it['listing_key'] for it in q1['items']] == [it['listing_key'] for it in q2['items']]
+    round_first_arms = [q1['items'][i]['arm'] for i in range(0, 40, 4)]
+    assert len(set(round_first_arms)) >= 3
+
+
 def test_lemon_app_import_isolation():
     """Enforce module boundary: lemon_app must never import heavy ML or legacy swipe_deck at top level."""
     import ast

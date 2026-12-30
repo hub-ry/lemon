@@ -373,16 +373,20 @@ class FeedEngine:
         by_sig = sorted(pool, key=lambda x: -x.get('frozen_siglip', 0.0))
         by_mod = sorted(pool, key=lambda x: -x.get('frozen_moda', 0.0))
         by_cmb = sorted(pool, key=lambda x: -x.get('frozen_combo', 0.0))
-        rng = np.random.default_rng(abs(hash(cid)) % (2**32))
+        seed = int.from_bytes(hashlib.sha256(cid.encode('utf-8')).digest()[:4], 'little')
+        rng = np.random.default_rng(seed)
         rand_pool = list(pool)
         rng.shuffle(rand_pool)
 
+        # Team Draft Interleaving: shuffle arm draft order every round to avoid first-arm allocation bias.
         arms = [('siglip', by_sig), ('moda', by_mod), ('combo', by_cmb), ('random', rand_pool)]
         ptrs = {name: 0 for name, _ in arms}
         picked, picked_keys = [], set()
         while len(picked) < min(limit, len(pool)):
             progressed = False
-            for name, arr in arms:
+            round_arms = list(arms)
+            rng.shuffle(round_arms)
+            for name, arr in round_arms:
                 while ptrs[name] < len(arr) and arr[ptrs[name]]['listing_key'] in picked_keys:
                     ptrs[name] += 1
                 if ptrs[name] < len(arr):

@@ -1,4 +1,5 @@
 """SQLite persistence for prospects, dismissed items, threads, sessions, and cohort votes."""
+from contextlib import contextmanager
 import hashlib
 import re
 import sqlite3
@@ -13,11 +14,20 @@ class ProspectStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
+    @contextmanager
     def _connect(self):
-        return sqlite3.connect(str(self.db_path))
+        # Close each connection explicitly: sqlite3's context manager commits without closing FDs.
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_db(self):
         with self._connect() as db:
+            db.execute('PRAGMA journal_mode=WAL')
+            db.execute('PRAGMA synchronous=NORMAL')
             db.execute("""
                 CREATE TABLE IF NOT EXISTS prospects (
                     listing_key TEXT PRIMARY KEY,
