@@ -1,0 +1,164 @@
+"""Provider boundaries: Gemini and BFL responses are faked at urlopen, everything else is real HTTP."""
+import base64
+import io
+import json
+import urllib.error
+import urllib.request
+
+import pytest
+
+from lemon_app.config import SNAPSHOT_CACHE
+
+GEMINI = 'generativelanguage.googleapis.com'
+BFL = 'api.bfl.ai'
+PNG = base64.b64encode(b'\x89PNG fake').decode()
+
+
+def gemini_body(payload):
+    return {'candidates': [{'content': {'parts': [payload]}}]}
+
+
+class FakeUpstream:
+    """Route Gemini/BFL calls to handlers, pass localhost calls through to the real server."""
+
+    def __init__(self, monkeypatch):
+        self.calls = []
+        self.handlers = {}
+        real = urllib.request.urlopen
+
+        def fake(req, *args, **kwargs):
+            url = req.full_url if isinstance(req, urllib.request.Request) else req
+            for host, handler in self.handlers.items():
+                if host in url:
+                    body = json.loads(req.data) if getattr(req, 'data', None) else None
+                    self.calls.append((host, url, body))
+                    result = handler(url, body)
+                    if isinstance(result, Exception):
+                        raise result
+                    raw = result if isinstance(result, bytes) else json.dumps(result).encode()
+                    return _Resp(raw)
+            return real(req, *args, **kwargs)
+
+        monkeypatch.setattr(urllib.request, 'urlopen', fake)
+
+    def count(self, host):
+        return sum(1 for h, _, _ in self.calls if h == host)
+
+
+class _Resp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+@pytest.fixture
+def upstream(monkeypatch):
+    return FakeUpstream(monkeypatch)
+
+
+def critic_verdict(score='82'):
+    return gemini_body({'text': json.dumps({
+        'verdict': 'BUY', 'score': score, 'brand_read': 'Barbour', 'price_verdict': 'STEAL',
+        'price_note': 'Under brand median', 'fit_note': 'XL fits', 'archetype_note': 'Dark utility',
+        'one_liner': 'Buy it.',
+    })})
+
+
+def test_demo_snapshot_does_not_write_into_real_cache(demo_client):
+    before = set(SNAPSHOT_CACHE.glob('*.json')) if SNAPSHOT_CACHE.exists() else set()
+    for item_id in range(3):
+        demo_client.get(f'/api/snapshot/{item_id}?check_live=0')
+    after = set(SNAPSHOT_CACHE.glob('*.json')) if SNAPSHOT_CACHE.exists() else set()
+    assert after == before
+
+
+def test_offline_placeholder_is_not_cached_once_key_is_added(demo_client, upstream):
+    offline = demo_client.get('/api/snapshot/0?check_live=0')
+    assert 'Offline' in offline['verdict']['one_liner']
+
+    demo_client.app.providers.api_key = 'test-key'
+    upstream.handlers[GEMINI] = lambda url, body: critic_verdict()
+    live = demo_client.get('/api/snapshot/0?check_live=0')
+    assert live['verdict']['verdict'] == 'BUY'
+    assert upstream.count(GEMINI) == 1
+
+
+def test_critic_is_grounded_in_price_and_cached_after_success(demo_client, upstream):
+    demo_client.app.providers.api_key = 'test-key'
+    upstream.handlers[GEMINI] = lambda url, body: critic_verdict(score='82')
+
+    snap = demo_client.get('/api/snapshot/0?check_live=0')
+    assert snap['verdict']['score'] == 82
+    prompt = upstream.calls[0][2]['contents'][0]['parts'][1]['text']
+    assert '$110.00' in prompt and 'local brand median $175.0 across 10 listings' in prompt
+
+    demo_client.get('/api/snapshot/0?check_live=0')
+    assert upstream.count(GEMINI) == 1
+
+
+def test_critic_failure_is_reported_and_retried(demo_client, upstream):
+    demo_client.app.providers.api_key = 'test-key'
+    upstream.handlers[GEMINI] = lambda url, body: urllib.error.URLError('down')
+
+    snap = demo_client.get('/api/snapshot/0?check_live=0')
+    assert snap['verdict']['score'] == -1
+    assert 'URLError' in snap['verdict']['one_liner']
+    assert 'test-key' not in json.dumps(snap)
+
+    upstream.handlers[GEMINI] = lambda url, body: critic_verdict()
+    assert demo_client.get('/api/snapshot/0?check_live=0')['verdict']['verdict'] == 'BUY'
+
+
+def test_peak_outfit_planner_output_is_cleaned(demo_client, upstream):
+    demo_client.app.providers.api_key = 'test-key'
+    plan = {'outfits': [
+        # Hallucinated id, a second jacket, a fake closet piece, and no bottoms.
+        {'title': 'A', 'note': '', 'listing_ids': [0, 3, 999], 'closet_ids': ['charcoal_snap', 'ghost'], 'shoes': 'derbies'},
+        # Catalog-only top with no bottoms.
+        {'title': 'B', 'note': '', 'listing_ids': [2], 'closet_ids': [], 'shoes': 'clogs'},
+    ]}
+    upstream.handlers[GEMINI] = lambda url, body: gemini_body({'text': json.dumps(plan)})
+
+    res = demo_client.post('/api/peak_outfits', {'item_ids': [0, 3, 2, 4], 'max_outfits': 2, 'render': False})
+    a, b = res['outfits']
+
+    assert [it['id'] for it in a['items']] == [0]
+    assert [c['id'] for c in a['closet_items']] == ['charcoal_snap', 'tech_black_pants']
+    assert b['closet_items'] == []
+    cats = [demo_client.app.catalog.by_id[it['id']]['category'] for it in b['items']]
+    assert cats == ['knits', 'pants']
+
+
+def test_peak_outfit_planner_garbage_falls_back_to_rules(demo_client, upstream):
+    demo_client.app.providers.api_key = 'test-key'
+    upstream.handlers[GEMINI] = lambda url, body: gemini_body({'text': 'not json'})
+
+    res = demo_client.post('/api/peak_outfits', {'max_outfits': 3, 'render': False})
+    assert res['ok'] is True and len(res['outfits']) >= 2
+    assert any(not o['uses_closet'] for o in res['outfits'])
+
+
+def test_mannequin_falls_back_to_gemini_when_bfl_fails_and_caches(demo_client, upstream):
+    demo_client.app.providers.api_key = 'test-key'
+    demo_client.app.providers.bfl_key = 'bfl-key'
+    upstream.handlers[BFL] = lambda url, body: urllib.error.HTTPError(url, 500, 'boom', {}, None)
+    upstream.handlers[GEMINI] = lambda url, body: gemini_body({'inlineData': {'mimeType': 'image/png', 'data': PNG}})
+
+    first = demo_client.post('/api/mannequin', {'item_id': 0})
+    assert first['ok'] is True and first['backend'] == 'gemini_31_lite' and first['cached'] is False
+    assert upstream.count(BFL) == 1 and upstream.count(GEMINI) == 1
+
+    second = demo_client.post('/api/mannequin', {'item_id': 0})
+    assert second['cached'] is True and second['mannequin_url'] == first['mannequin_url']
+    assert len(upstream.calls) == 2
+
+
+def test_mannequin_without_keys_makes_no_network_call(demo_client, upstream):
+    upstream.handlers[GEMINI] = lambda url, body: AssertionError('should not call Gemini')
+    upstream.handlers[BFL] = lambda url, body: AssertionError('should not call BFL')
+
+    res = demo_client.post('/api/mannequin', {'item_id': 0})
+    assert res['ok'] is False and 'Offline demo mode' in res['error']
+    assert upstream.calls == []
