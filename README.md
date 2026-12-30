@@ -15,9 +15,7 @@ Live write-up and archive snapshot: **https://lemon.ryhub.dev**
   - `providers.py` - `VisionProviders` for Gemini 4-pillar critic, BFL FLUX.2, and Gemini mannequin try-on with `shoe_style`-aware caching.
   - `server.py` - Thin HTTP router and CLI entrypoint.
   - `static/` - Separated `index.html`, `styles.css`, `app.js`, and `architecture.html`.
-- `personal_finder/` - Local feed ingestion, brand catalog, image caching, and profile ranking helpers.
-- `swipe_deck/` - Earlier local swipe-deck and outfit composition app (`run_swipe_deck.py`).
-- `tests/` - Unit and integration tests (`test_lemon_app.py`, `test_personal_finder.py`, `test_swipe_deck.py`) plus `discovery_lab/test_*.py` and GitHub Actions CI (`.github/workflows/ci.yml`).
+- `tests/` - Unit and HTTP integration tests (`test_lemon_app.py`) plus `discovery_lab/test_*.py` and GitHub Actions CI (`.github/workflows/ci.yml`).
 
 ## Privacy & data boundary
 

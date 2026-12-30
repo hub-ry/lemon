@@ -34,7 +34,7 @@ dev = [
 select = ["E9", "F"]
 
 [tool.setuptools.packages.find]
-include = ["lemon_app*", "discovery_lab*", "personal_finder*", "swipe_deck*"]
+include = ["lemon_app*", "discovery_lab*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "discovery_lab"]
