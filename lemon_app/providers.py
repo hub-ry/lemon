@@ -91,7 +91,8 @@ class VisionProviders:
             verdict = json.loads(cache_file.read_text())
         if not verdict:
             verdict = self._call_critic(it)
-            if verdict.get('score', -1) >= 0:
+            # Never cache the offline placeholder, or adding a key later would never reach the critic.
+            if verdict.get('score', -1) >= 0 and not verdict.get('offline'):
                 cache_file.write_text(json.dumps(verdict, indent=2))
                 it['expert'] = verdict
 
@@ -134,6 +135,7 @@ class VisionProviders:
     def _call_critic(self, item):
         if not self.api_key:
             return {
+                'offline': True,
                 'verdict': 'MAYBE', 'score': 65, 'brand_read': item.get('brand') or 'Demo listing',
                 'price_verdict': 'FAIR', 'price_note': 'Offline demo mode (no GEMINI_API_KEY configured).',
                 'fit_note': f"Listed size {item.get('size') or '?'}.",
