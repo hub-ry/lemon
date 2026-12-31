@@ -21,6 +21,4 @@ jobs:
       - name: Lint with Ruff
         run: python -m ruff check lemon_app discovery_lab tests
       - name: Run unit and integration test suites
-        run: |
-          python -m pytest -q tests/
-          cd discovery_lab && python -m pytest -q test_policy.py test_discovery_ops.py
+        run: python -m pytest -q tests/ discovery_lab/
