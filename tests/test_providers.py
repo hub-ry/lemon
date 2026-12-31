@@ -69,18 +69,18 @@ def critic_verdict(score='82'):
 def test_demo_snapshot_does_not_write_into_real_cache(demo_client):
     before = set(SNAPSHOT_CACHE.glob('*.json')) if SNAPSHOT_CACHE.exists() else set()
     for item_id in range(3):
-        demo_client.get(f'/api/snapshot/{item_id}?check_live=0')
+        demo_client.post(f'/api/snapshot/{item_id}', {'check_live': False})
     after = set(SNAPSHOT_CACHE.glob('*.json')) if SNAPSHOT_CACHE.exists() else set()
     assert after == before
 
 
 def test_offline_placeholder_is_not_cached_once_key_is_added(demo_client, upstream):
-    offline = demo_client.get('/api/snapshot/0?check_live=0')
+    offline = demo_client.post('/api/snapshot/0', {'check_live': False})
     assert 'Offline' in offline['verdict']['one_liner']
 
     demo_client.app.providers.api_key = 'test-key'
     upstream.handlers[GEMINI] = lambda url, body: critic_verdict()
-    live = demo_client.get('/api/snapshot/0?check_live=0')
+    live = demo_client.post('/api/snapshot/0', {'check_live': False})
     assert live['verdict']['verdict'] == 'BUY'
     assert upstream.count(GEMINI) == 1
 
@@ -89,12 +89,12 @@ def test_critic_is_grounded_in_price_and_cached_after_success(demo_client, upstr
     demo_client.app.providers.api_key = 'test-key'
     upstream.handlers[GEMINI] = lambda url, body: critic_verdict(score='82')
 
-    snap = demo_client.get('/api/snapshot/0?check_live=0')
+    snap = demo_client.post('/api/snapshot/0', {'check_live': False})
     assert snap['verdict']['score'] == 82
     prompt = upstream.calls[0][2]['contents'][0]['parts'][1]['text']
     assert '$110.00' in prompt and 'local brand median $175.0 across 10 listings' in prompt
 
-    demo_client.get('/api/snapshot/0?check_live=0')
+    demo_client.post('/api/snapshot/0', {'check_live': False})
     assert upstream.count(GEMINI) == 1
 
 
@@ -102,13 +102,13 @@ def test_critic_failure_is_reported_and_retried(demo_client, upstream):
     demo_client.app.providers.api_key = 'test-key'
     upstream.handlers[GEMINI] = lambda url, body: urllib.error.URLError('down')
 
-    snap = demo_client.get('/api/snapshot/0?check_live=0')
+    snap = demo_client.post('/api/snapshot/0', {'check_live': False})
     assert snap['verdict']['score'] == -1
     assert 'URLError' in snap['verdict']['one_liner']
     assert 'test-key' not in json.dumps(snap)
 
     upstream.handlers[GEMINI] = lambda url, body: critic_verdict()
-    assert demo_client.get('/api/snapshot/0?check_live=0')['verdict']['verdict'] == 'BUY'
+    assert demo_client.post('/api/snapshot/0', {'check_live': False})['verdict']['verdict'] == 'BUY'
 
 
 def test_peak_outfit_planner_output_is_cleaned(demo_client, upstream):
@@ -162,3 +162,25 @@ def test_mannequin_without_keys_makes_no_network_call(demo_client, upstream):
     res = demo_client.post('/api/mannequin', {'item_id': 0})
     assert res['ok'] is False and 'Offline demo mode' in res['error']
     assert upstream.calls == []
+
+
+def test_peak_outfit_keeps_shirt_palette_separate(demo_client, upstream, tmp_path):
+    from PIL import Image
+
+    shirt = Image.new('RGB', (100, 100), 'tan')
+    shirt.paste('#485460', (20, 20, 80, 80))
+    shirt.save(tmp_path / 'shirt.png')
+    demo_client.app.catalog.by_id[4]['path'] = tmp_path / 'shirt.png'
+    demo_client.app.providers.api_key = 'test-key'
+    plan = {'outfits': [{'title': 'Layers', 'note': '', 'listing_ids': [0, 4, 1],
+                         'closet_ids': [], 'shoes': 'sneakers'}]}
+
+    def respond(url, body):
+        if 'responseModalities' in body['generationConfig']:
+            return gemini_body({'inlineData': {'mimeType': 'image/png', 'data': PNG}})
+        return gemini_body({'text': json.dumps(plan)})
+
+    upstream.handlers[GEMINI] = respond
+    demo_client.post('/api/peak_outfits', {'item_ids': [0, 4, 1], 'max_outfits': 1, 'render': True})
+    prompt = upstream.calls[-1][2]['contents'][0]['parts'][-1]['text']
+    assert any('Image 2 (SHIRT / TOP ONLY)' in line and '#485460' in line for line in prompt.splitlines())
