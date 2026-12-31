@@ -2,17 +2,13 @@
 import json
 import os
 import ssl
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import certifi
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / 'discovery_lab') not in sys.path:
-    sys.path.insert(0, str(ROOT / 'discovery_lab'))
-
-from extract import OUT  # noqa: E402
+OUT = ROOT / '.cache/discovery'
 
 STATIC_DIR = Path(__file__).resolve().parent / 'static'
 DB_PATH = Path(os.environ.get('LEMON_DB_PATH', str(ROOT / 'lemon_prospects.sqlite')))

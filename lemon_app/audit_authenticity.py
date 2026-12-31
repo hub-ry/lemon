@@ -15,11 +15,18 @@ from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'discovery_lab'))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-from expert import deterministic_reject_reason, load_api_key  # noqa: E402
-from extract import OUT  # noqa: E402
-from policy import fit  # noqa: E402
+from lemon_app.config import OUT, load_optional_env  # noqa: E402
+from lemon_app.filters import deterministic_reject_reason, fit  # noqa: E402
+
+
+def load_api_key():
+    key = load_optional_env('GEMINI_API_KEY')
+    if not key:
+        raise RuntimeError('GEMINI_API_KEY not found in .env')
+    return key
 
 CACHE_PATH = OUT / 'photo_authenticity.json'
 MODEL = 'gemini-2.5-flash'

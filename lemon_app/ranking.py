@@ -4,7 +4,8 @@ import hashlib
 
 import numpy as np
 
-from discovery_ops import (
+from lemon_app.config import DEFAULT_STYLE_CONFIG, LENS_CROP_DIR
+from lemon_app.discovery_ops import (
     CATEGORY_PRICE_CAPS,
     build_big_brother_quip,
     combine_rank_score,
@@ -13,8 +14,6 @@ from discovery_ops import (
     effective_max_price,
     parse_nudge,
 )
-
-from lemon_app.config import DEFAULT_STYLE_CONFIG, LENS_CROP_DIR
 
 PHOTO_QUALITY_CUTOFF = 0.68
 CLICK_DECAY = 0.78
@@ -35,15 +34,17 @@ class FeedEngine:
         if inspo_id not in self.catalog.inspo_by_id:
             return None, None
         if self.catalog.inspo_vecs is None:
-            from lens import load_or_encode_inspo
+            from discovery_lab.lens import load_or_encode_inspo
 
-            self.catalog.inspo_vecs = load_or_encode_inspo(self.catalog.inspo)
+            self.catalog.inspo_vecs = load_or_encode_inspo(
+                self.catalog.inspo, strip_bg=(getattr(self.catalog, 'embedding_mode', 'raw') == 'nobg'),
+            )
         vec = self.catalog.inspo_vecs.get(inspo_id)
         return vec, self.catalog.inspo_by_id[inspo_id]['label']
 
     def register_lens_upload(self, data_url, label='Uploaded photo', slot='auto'):
         """Segment garment and encode an uploaded photo for visual search + dynamic brand discovery."""
-        from lens import encode_image_bytes
+        from discovery_lab.lens import encode_image_bytes
 
         raw_b64 = data_url.split(',', 1)[1] if ',' in data_url else data_url
         raw_bytes = base64.b64decode(raw_b64)
@@ -102,28 +103,31 @@ class FeedEngine:
                 'lens_mode': False,
                 'crop_url': None,
                 'slot': None,
+                'embedding_mode': self.catalog.by_id[seed_id].get('embedding_mode'),
             }
-        return {'vec': None, 'label': None, 'lens_mode': False, 'crop_url': None, 'slot': None}
+        return {'vec': None, 'label': None, 'lens_mode': False, 'crop_url': None, 'slot': None, 'embedding_mode': None}
 
     def _build_session_signals(self, prospects, recent_clicks):
         """Build decaying click-session vectors and category-scoped prospect matrices."""
-        click_vecs, click_weights = [], []
+        click_vecs, click_weights, click_modes = [], [], []
         for rank, ev in enumerate(recent_clicks):
             it_c = self.catalog.by_key.get(ev['listing_key'])
             if it_c is not None:
                 click_vecs.append(self.catalog.vectors[it_c['id']])
                 click_weights.append(CLICK_DECAY ** rank)
+                click_modes.append(it_c.get('embedding_mode', 'raw'))
         click_mat = np.vstack(click_vecs) if click_vecs else None
         click_w = np.array(click_weights, dtype=np.float32) if click_weights else None
 
-        # Scope saved-prospect boost per category so one jacket cannot hijack All.
+        # Scope saved-prospect boost per (category, embedding_mode) so spaces and categories never cross.
         prospect_by_cat = {}
         for lk in prospects:
             it_p = self.catalog.by_key.get(lk)
             if it_p is not None:
-                prospect_by_cat.setdefault(it_p['category'], []).append(self.catalog.vectors[it_p['id']])
-        prospect_mats = {cat: np.vstack(vs) for cat, vs in prospect_by_cat.items()}
-        return click_mat, click_w, prospect_mats
+                key = (it_p['category'], it_p.get('embedding_mode', 'raw'))
+                prospect_by_cat.setdefault(key, []).append(self.catalog.vectors[it_p['id']])
+        prospect_mats = {key: np.vstack(vs) for key, vs in prospect_by_cat.items()}
+        return click_mat, click_w, prospect_mats, np.array(click_modes) if click_modes else None
 
     @staticmethod
     def _passes_feed_filters(it, ctx):
@@ -181,16 +185,25 @@ class FeedEngine:
         include_terms = ctx['include_terms']
 
         if ctx['seed_vec'] is not None:
-            score = float(vec @ ctx['seed_vec']) * 4.0 + 0.15 * it['taste_score'] + 0.5 * deal_boost
+            seed_mode = ctx.get('seed_mode')
+            sim_val = float(vec @ ctx['seed_vec']) if (not seed_mode or it.get('embedding_mode') == seed_mode) else 0.0
+            score = sim_val * 4.0 + 0.15 * it['taste_score'] + 0.5 * deal_boost
             if include_terms:
                 score += 0.9 * (exact_hits / len(include_terms)) + SEARCH_EXPANDED_WEIGHT * min(exp_hits, 3)
             return score
 
+        mode = it.get('embedding_mode', 'raw')
         inspo_sim = float(self.catalog.inspo_affinity[it['id']]) if it['id'] < len(self.catalog.inspo_affinity) else 0.0
         score = combine_rank_score(it['taste_score'], inspo_sim, deal_boost, self.catalog.rank_weights)
         if ctx['click_mat'] is not None:
-            score += CLICK_WEIGHT * float(((ctx['click_mat'] @ vec) * ctx['click_w']).max())
-        cat_p_mat = ctx['prospect_mats'].get(it['category'])
+            click_modes = ctx.get('click_modes')
+            if click_modes is None:
+                score += CLICK_WEIGHT * float(((ctx['click_mat'] @ vec) * ctx['click_w']).max())
+            else:
+                same_mode = click_modes == mode
+                if same_mode.any():
+                    score += CLICK_WEIGHT * float(((ctx['click_mat'][same_mode] @ vec) * ctx['click_w'][same_mode]).max())
+        cat_p_mat = ctx['prospect_mats'].get((it['category'], mode))
         if cat_p_mat is not None:
             score += PROSPECT_WEIGHT * float((cat_p_mat @ vec).max())
         if include_terms:
@@ -206,7 +219,7 @@ class FeedEngine:
         dismissed = self.store.get_dismissed_set()
         sold_keys = self.store.get_sold_keys()
         recent_clicks = self.store.get_recent_clicks(limit=10)
-        click_mat, click_w, prospect_mats = self._build_session_signals(prospects, recent_clicks)
+        click_mat, click_w, prospect_mats, click_modes = self._build_session_signals(prospects, recent_clicks)
 
         seed = self._resolve_seed(lens_id=lens_id, inspo_id=inspo_id, seed_id=seed_id)
         nudge = parse_nudge(q)
@@ -220,6 +233,7 @@ class FeedEngine:
             'strict_fit': strict_fit,
             'gems_only': gems_only,
             'seed_vec': seed['vec'],
+            'seed_mode': seed.get('embedding_mode'),
             'board': board,
             'cohort': cohort,
             'eff_category': eff_category,
@@ -232,6 +246,7 @@ class FeedEngine:
             'exclude_terms': nudge['exclude'],
             'click_mat': click_mat,
             'click_w': click_w,
+            'click_modes': click_modes,
             'prospect_mats': prospect_mats,
         }
 
@@ -256,6 +271,7 @@ class FeedEngine:
                 'prospected': p_info is not None,
                 'board': p_info['board'] if p_info else 'Dark',
                 'taste_score': it['taste_score'],
+                'embedding_mode': it.get('embedding_mode', 'raw'),
                 'photo_quality': pq,
                 'quip': build_big_brother_quip(it),
                 'expert_verdict': it['expert']['verdict'] if it['expert'] else None,
@@ -303,6 +319,7 @@ class FeedEngine:
             return {'items': [], 'discovered_brands': [], 'total': 0}
         seed_it = self.catalog.by_id[item_id]
         seed_vec = self.catalog.vectors[item_id]
+        seed_mode = seed_it.get('embedding_mode')
         prospects = self.store.get_prospects_map()
         dismissed = self.store.get_dismissed_set()
         sold_keys = self.store.get_sold_keys()
@@ -311,6 +328,8 @@ class FeedEngine:
         candidates = []
         for it in self.catalog.items:
             if it['id'] == item_id or it.get('is_training_item'):
+                continue
+            if seed_mode and it.get('embedding_mode') and it['embedding_mode'] != seed_mode:
                 continue
             lk = it['listing_key']
             if lk in dismissed or lk in sold_keys:
@@ -359,6 +378,9 @@ class FeedEngine:
             for lk in prospects if lk in self.catalog.by_key
         }
         sims = self.catalog.vectors @ seed_vec
+        if seed_mode:
+            compat = np.array([it.get('embedding_mode', seed_mode) == seed_mode for it in self.catalog.items], dtype=bool)
+            sims = np.where(compat, sims, -1.0)
         discovered = discover_brands_for_scores(
             self.catalog.items, sims, self.catalog.brand_med, seen_brands=seen_brands, max_brands=6,
         )
@@ -441,7 +463,7 @@ class FeedEngine:
     def get_cohort_metrics(self, cohort_id=''):
         if not self.catalog.cohorts:
             return {'cohort_id': '', 'status': 'no_cohorts'}
-        from ingest_cohort import evaluate_cohort
+        from discovery_lab.ingest_cohort import evaluate_cohort
 
         cid = cohort_id or self.catalog.cohorts[-1]['cohort_id']
         return evaluate_cohort(cid, db_path=self.store.db_path)

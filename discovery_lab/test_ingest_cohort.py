@@ -1,10 +1,11 @@
 """Unit tests for fresh-cohort ingestion and frozen blind evaluation."""
 import json
 import sqlite3
+import sys
 
 import numpy as np
 
-import ingest_cohort as ic
+from discovery_lab import ingest_cohort as ic
 
 
 def test_load_raw_records_formats(tmp_path):
@@ -40,7 +41,7 @@ def test_normalize_record_filters_sold_and_parses_price():
     assert rec['listing_key'].startswith('vinted:')
 
 
-def test_evaluate_cohort_metrics(tmp_path, monkeypatch):
+def test_evaluate_cohort_metrics(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ic, 'COHORTS_DIR', tmp_path)
     cdir = tmp_path / 'test_cohort'
     cdir.mkdir()
@@ -63,13 +64,27 @@ def test_evaluate_cohort_metrics(tmp_path, monkeypatch):
             arm = 'moda' if i % 2 == 0 else 'siglip'
             db.execute('INSERT INTO cohort_votes VALUES (?,?,?,?,?)', ('test_cohort', f'vinted:{i}', lbl, arm, '2026-12-29T00:00:00Z'))
 
-    res = ic.evaluate_cohort('test_cohort', db_path=db_path)
+    evaluate = ic.evaluate_cohort
+    monkeypatch.setattr(ic, 'evaluate_cohort', lambda cohort: evaluate(cohort, db_path=db_path))
+    monkeypatch.setattr(sys, 'argv', ['ingest_cohort.py', '--eval', '--cohort', 'test_cohort'])
+    ic.main()
+    res = json.loads(capsys.readouterr().out)
+    assert res['presentation_audit'] is None
     assert res['rated'] == 12
     assert res['likes'] == 6
     assert res['base_rate'] == 0.5
     assert res['models']['siglip']['auc'] == 1.0
     assert res['models']['moda']['auc'] == 1.0
     assert res['arm_precision']['moda']['n'] == 6
+
+    with sqlite3.connect(db_path) as db:
+        db.execute('ALTER TABLE cohort_votes ADD COLUMN presented_idx INTEGER')
+        db.execute('ALTER TABLE cohort_votes ADD COLUMN elapsed_ms INTEGER')
+        db.execute('UPDATE cohort_votes SET presented_idx = rowid - 1, elapsed_ms = 900')
+    ic.main()
+    audit = json.loads(capsys.readouterr().out)['presentation_audit']
+    assert audit['score_position_spearman'] == -1.0
+    assert audit['quarters'][0] == {'n': 3, 'like_rate': 1.0, 'median_ms': 900}
 
 
 def test_stage0_catches_title_inseam_when_size_is_bare_waist():

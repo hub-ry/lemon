@@ -3,24 +3,25 @@ import json
 import sys
 
 import numpy as np
-import torch
-from huggingface_hub import hf_hub_download
 from PIL import Image, ImageOps
-from safetensors.torch import load_file
 from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
-from transformers import SiglipVisionConfig, SiglipVisionModel
 
-from extract import OUT
-from policy import fit
-from siglip import convert
+from lemon_app.config import OUT
+from lemon_app.filters import fit
 
 REPO_ID = 'HopitAI/moda-fashion-distilled'
 CACHE = OUT / 'moda.npz'
 
 
 def encode_moda(rows):
+    import torch
+    from huggingface_hub import hf_hub_download
+    from safetensors.torch import load_file
+    from transformers import SiglipVisionConfig, SiglipVisionModel
+    from discovery_lab.siglip import convert
+
     weights_path = hf_hub_download(repo_id=REPO_ID, filename='open_clip_model.safetensors')
     raw = load_file(weights_path)
     state = convert(raw)

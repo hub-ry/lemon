@@ -3,12 +3,9 @@ from collections import defaultdict
 
 import numpy as np
 from sklearn.cluster import KMeans
-from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import normalize
 
-
-def fit(x, y):
-    return LogisticRegression(C=4, max_iter=500).fit(x, y)
+from lemon_app.filters import fit  # noqa: F401
 
 
 def chronological(x, y, times, start):

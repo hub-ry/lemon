@@ -9,12 +9,9 @@ from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
-from discovery_ops import compute_deal_signal, fit_meta_ranker, infer_category, multi_interest_scores, normalize_size
-from expert import deterministic_reject_reason
-from extract import OUT
-from policy import fit
-
-from lemon_app.config import CLOSET_DIR, COHORTS_DIR, INSPO_DIR, ROOT
+from lemon_app.config import CLOSET_DIR, COHORTS_DIR, INSPO_DIR, OUT, ROOT
+from lemon_app.discovery_ops import compute_deal_signal, fit_meta_ranker, infer_category, multi_interest_scores, normalize_size
+from lemon_app.filters import deterministic_reject_reason, fit
 
 
 def oof_decision_scores(X, y, n_splits=5):
@@ -34,10 +31,13 @@ def oof_decision_scores(X, y, n_splits=5):
 
 
 class CatalogIndex:
-    def __init__(self, style_cfg, demo=False, demo_dir=None):
+    def __init__(self, style_cfg, demo=False, demo_dir=None, cache_dir=None, cohorts_dir=None):
         self.style_cfg = style_cfg
         self.demo = demo
         self.demo_dir = Path(demo_dir) if demo_dir else None
+        self.cache_dir = Path(cache_dir) if cache_dir else OUT
+        self.cohorts_dir = Path(cohorts_dir) if cohorts_dir else COHORTS_DIR
+        self.embedding_mode = 'raw'
         self.items = []
         self.by_id = {}
         self.by_key = {}
@@ -62,10 +62,12 @@ class CatalogIndex:
             self._load_local_catalog()
 
     def _load_local_catalog(self):
-        data = np.load(OUT / 'photos.npz')
+        cache_dir = self.cache_dir
+        cohorts_dir = self.cohorts_dir
+        data = np.load(cache_dir / 'photos.npz')
         rows = json.loads(str(data['rows']))
-        siglip = normalize(np.load(OUT / 'siglip.npz')['x'])
-        moda = normalize(np.load(OUT / 'moda.npz')['x'])
+        siglip = normalize(np.load(cache_dir / 'siglip.npz')['x'])
+        moda = normalize(np.load(cache_dir / 'moda.npz')['x'])
         combo = normalize(np.hstack([siglip, moda]))
 
         meta = {}
@@ -90,33 +92,62 @@ class CatalogIndex:
         }
 
         y = np.array([int(r['label'] == 1) for r in rows])
-        # Prefer background-stripped embeddings for enduring taste scoring when cached (+0.029 AUC on Dec 23).
-        taste_x = combo
-        sig_nb_p, mod_nb_p = OUT / 'siglip_nobg.npz', OUT / 'moda_nobg.npz'
+        # Prefer background-stripped embeddings when cached (+0.029 AUC on Dec 23).
+        has_nobg = False
+        nobg_combo = None
+        sig_nb_p, mod_nb_p = cache_dir / 'siglip_nobg.npz', cache_dir / 'moda_nobg.npz'
         if sig_nb_p.is_file() and mod_nb_p.is_file():
             sig_nb = normalize(np.load(sig_nb_p)['x'])
             mod_nb = normalize(np.load(mod_nb_p)['x'])
             if len(sig_nb) == len(rows) and len(mod_nb) == len(rows):
-                taste_x = normalize(np.hstack([sig_nb, mod_nb]))
+                nobg_combo = normalize(np.hstack([sig_nb, mod_nb]))
+                has_nobg = True
+        taste_x = nobg_combo if has_nobg else combo
         # Score archived training rows out-of-fold so they never carry overfit in-sample scores.
         base_scores = oof_decision_scores(taste_x, y)
 
+        # Inspect cohort embedding modes first so archive vectors stay in the same space as loaded cohorts.
+        cohort_entries = []
+        if cohorts_dir.is_dir():
+            for cdir in sorted(cohorts_dir.iterdir()):
+                npz_path = cdir / 'cohort.npz'
+                if not cdir.is_dir() or not npz_path.is_file():
+                    continue
+                manifest_p = cdir / 'manifest.json'
+                mdata = json.loads(manifest_p.read_text()) if manifest_p.exists() else {}
+                cnpz = np.load(npz_path)
+                if 'strip_bg' in mdata:
+                    c_mode = 'nobg' if mdata['strip_bg'] else 'raw'
+                elif 'strip_bg' in cnpz.files:
+                    c_mode = 'nobg' if bool(cnpz['strip_bg']) else 'raw'
+                else:
+                    c_mode = 'raw'
+                cohort_entries.append((cdir.name, cnpz, mdata, c_mode))
+
+        cohort_modes = {entry[3] for entry in cohort_entries}
+        if has_nobg and (not cohort_modes or 'nobg' in cohort_modes):
+            self.embedding_mode = 'nobg'
+            archive_vecs = nobg_combo
+        else:
+            self.embedding_mode = 'raw'
+            archive_vecs = combo
+
         expert_map = {}
         for fname in ('expert_40_v2.json', 'expert_40.json'):
-            p = OUT / fname
+            p = cache_dir / fname
             if p.exists():
                 for k, v in json.loads(p.read_text()).items():
                     if k not in expert_map and v.get('score', -1) >= 0:
                         expert_map[k] = v
 
-        auth_path = OUT / 'photo_authenticity.json'
+        auth_path = cache_dir / 'photo_authenticity.json'
         self.auth_map = json.loads(auth_path.read_text()) if auth_path.exists() else {}
 
-        pq_path = OUT / 'photo_quality.json'
+        pq_path = cache_dir / 'photo_quality.json'
         self.photo_quality = json.loads(pq_path.read_text()) if pq_path.exists() else {}
 
         self.items, self.by_id, self.by_key = [], {}, {}
-        vector_blocks = [combo]
+        vector_blocks = [archive_vecs]
         for i, r in enumerate(rows):
             lk = r['listing_key']
             m = meta.get(lk, {})
@@ -134,6 +165,7 @@ class CatalogIndex:
                 'listing_key': lk,
                 'source': 'depop' if lk.startswith('depop:') else 'vinted',
                 'cohort': 'archive',
+                'embedding_mode': self.embedding_mode,
                 'is_fresh': False,
                 'is_training_item': True,
                 'title': title,
@@ -158,66 +190,60 @@ class CatalogIndex:
             self.by_key[lk] = item
 
         self.cohorts = []
-        if COHORTS_DIR.is_dir():
-            for cdir in sorted(COHORTS_DIR.iterdir()):
-                npz_path = cdir / 'cohort.npz'
-                if not cdir.is_dir() or not npz_path.is_file():
+        for cid, cnpz, mdata, c_mode in cohort_entries:
+            crows = json.loads(str(cnpz['rows']))
+            c_cmb = normalize(np.hstack([normalize(cnpz['siglip']), normalize(cnpz['moda'])]))
+            keep_idx, added = [], 0
+            for j, cr in enumerate(crows):
+                lk = cr['listing_key']
+                if lk in self.by_key:
                     continue
-                cid = cdir.name
-                cnpz = np.load(npz_path)
-                crows = json.loads(str(cnpz['rows']))
-                c_cmb = normalize(np.hstack([normalize(cnpz['siglip']), normalize(cnpz['moda'])]))
-                keep_idx, added = [], 0
-                for j, cr in enumerate(crows):
-                    lk = cr['listing_key']
-                    if lk in self.by_key:
-                        continue
-                    idx = len(self.items)
-                    keep_idx.append(j)
-                    cat = cr.get('category') or infer_category(cr.get('title', ''))
-                    c_price = float(cr['price']) if cr.get('price') is not None else None
-                    c_size = normalize_size(cr.get('size') or '', cr.get('title') or '')['canonical'] or (cr.get('size') or '')
-                    item = {
-                        'id': idx,
-                        'listing_key': lk,
-                        'source': cr.get('source') or 'web',
-                        'cohort': cid,
-                        'is_fresh': True,
-                        'is_training_item': False,
-                        'title': cr.get('title') or '',
-                        'brand': cr.get('brand') or '',
-                        'size': c_size,
-                        'price': c_price,
-                        'category': cat,
-                        'deal': compute_deal_signal(c_price, cr.get('brand'), self.brand_med),
-                        'url': cr.get('url') or '',
-                        'path': cr['path'],
-                        'photo': f'/photo/item/{idx}',
-                        'taste_score': round(float(cr.get('frozen_combo', 0.0)), 4),
-                        'frozen_siglip': float(cr.get('frozen_siglip', 0.0)),
-                        'frozen_moda': float(cr.get('frozen_moda', 0.0)),
-                        'frozen_combo': float(cr.get('frozen_combo', 0.0)),
-                        'past_vote': None,
-                        'in_size_ok': bool(cr.get('in_size_ok', True)),
-                        'reject_reason': cr.get('reject_reason'),
-                        'expert': expert_map.get(lk),
-                        'auth': self.auth_map.get(lk),
-                        'photo_quality': float(self.photo_quality.get(lk, 0.78)),
-                    }
-                    self.items.append(item)
-                    self.by_id[idx] = item
-                    self.by_key[lk] = item
-                    added += 1
-                if keep_idx:
-                    vector_blocks.append(c_cmb[keep_idx])
-                    manifest_p = cdir / 'manifest.json'
-                    mdata = json.loads(manifest_p.read_text()) if manifest_p.exists() else {}
-                    self.cohorts.append({
-                        'cohort_id': cid,
-                        'count': added,
-                        'in_size_ok': mdata.get('in_size_ok', added),
-                        'frozen_at': mdata.get('frozen_at', ''),
-                    })
+                idx = len(self.items)
+                keep_idx.append(j)
+                cat = cr.get('category') or infer_category(cr.get('title', ''))
+                c_price = float(cr['price']) if cr.get('price') is not None else None
+                c_size = normalize_size(cr.get('size') or '', cr.get('title') or '')['canonical'] or (cr.get('size') or '')
+                item = {
+                    'id': idx,
+                    'listing_key': lk,
+                    'source': cr.get('source') or 'web',
+                    'cohort': cid,
+                    'embedding_mode': c_mode,
+                    'is_fresh': True,
+                    'is_training_item': False,
+                    'title': cr.get('title') or '',
+                    'brand': cr.get('brand') or '',
+                    'size': c_size,
+                    'price': c_price,
+                    'category': cat,
+                    'deal': compute_deal_signal(c_price, cr.get('brand'), self.brand_med),
+                    'url': cr.get('url') or '',
+                    'path': cr['path'],
+                    'photo': f'/photo/item/{idx}',
+                    'taste_score': round(float(cr.get('frozen_combo', 0.0)), 4),
+                    'frozen_siglip': float(cr.get('frozen_siglip', 0.0)),
+                    'frozen_moda': float(cr.get('frozen_moda', 0.0)),
+                    'frozen_combo': float(cr.get('frozen_combo', 0.0)),
+                    'past_vote': None,
+                    'in_size_ok': bool(cr.get('in_size_ok', True)),
+                    'reject_reason': cr.get('reject_reason'),
+                    'expert': expert_map.get(lk),
+                    'auth': self.auth_map.get(lk),
+                    'photo_quality': float(self.photo_quality.get(lk, 0.78)),
+                }
+                self.items.append(item)
+                self.by_id[idx] = item
+                self.by_key[lk] = item
+                added += 1
+            if keep_idx:
+                vector_blocks.append(c_cmb[keep_idx])
+                self.cohorts.append({
+                    'cohort_id': cid,
+                    'count': added,
+                    'in_size_ok': mdata.get('in_size_ok', added),
+                    'frozen_at': mdata.get('frozen_at', ''),
+                    'embedding_mode': c_mode,
+                })
         self.vectors = np.vstack(vector_blocks)
 
         self.inspo = []
@@ -239,12 +265,14 @@ class CatalogIndex:
         self.inspo_affinity = np.zeros(len(self.items), dtype=np.float32)
         if self.inspo:
             try:
-                from lens import load_or_encode_inspo
+                from discovery_lab.lens import load_or_encode_inspo
 
-                self.inspo_vecs = load_or_encode_inspo(self.inspo)
+                self.inspo_vecs = load_or_encode_inspo(self.inspo, strip_bg=(self.embedding_mode == 'nobg'))
                 if self.inspo_vecs:
                     anchor_mat = np.vstack([self.inspo_vecs[ins['id']] for ins in self.inspo if ins['id'] in self.inspo_vecs])
-                    self.inspo_affinity = multi_interest_scores(self.vectors, anchor_mat, top_m=3)
+                    raw_aff = multi_interest_scores(self.vectors, anchor_mat, top_m=3)
+                    compat = np.array([it.get('embedding_mode') == self.embedding_mode for it in self.items], dtype=bool)
+                    self.inspo_affinity = np.where(compat, raw_aff, 0.0).astype(np.float32)
             except Exception:
                 self.inspo_vecs = None
 
@@ -280,6 +308,7 @@ class CatalogIndex:
             ('demo:7', 'Barbour', 'Wool Tartan Plaid Scarf', 'OS', 34.0, 'accessories', (42, 54, 44), [0.5, 0.5, 0.5, 0.5], 0),
             ('demo:8', 'Carhartt', 'Washed Indigo Denim Pants 34x34', '34x34', 45.0, 'pants', (45, 65, 95), [0.2, 0.3, 0.1, 0.9], 0),
         ]
+        self.embedding_mode = 'demo'
         self.brand_med = {'barbour': (175.0, 10), 'carhartt': (95.0, 15), 'pendleton': (65.0, 8), 'woolrich': (55.0, 6)}
         self.auth_map = {}
         self.items, self.by_id, self.by_key, vecs = [], {}, {}, []
@@ -289,7 +318,7 @@ class CatalogIndex:
                 Image.new('RGB', (240, 300), rgb).save(p, format='JPEG')
             sz = normalize_size(size_raw, title)['canonical'] or size_raw
             item = {
-                'id': idx, 'listing_key': lk, 'source': 'demo', 'cohort': 'demo', 'is_fresh': True,
+                'id': idx, 'listing_key': lk, 'source': 'demo', 'cohort': 'demo', 'embedding_mode': 'demo', 'is_fresh': True,
                 'is_training_item': False,
                 'title': title, 'brand': brand, 'size': sz, 'price': price, 'category': cat,
                 'deal': compute_deal_signal(price, brand, self.brand_med),
@@ -314,7 +343,7 @@ class CatalogIndex:
             if not p.is_file():
                 Image.new('RGB', (240, 300), rgb).save(p, format='JPEG')
             item = {
-                'id': idx, 'listing_key': lk, 'source': 'demo', 'cohort': 'archive', 'is_fresh': False,
+                'id': idx, 'listing_key': lk, 'source': 'demo', 'cohort': 'archive', 'embedding_mode': 'demo', 'is_fresh': False,
                 'is_training_item': True,
                 'title': title, 'brand': brand, 'size': size_raw, 'price': price, 'category': cat,
                 'deal': compute_deal_signal(price, brand, self.brand_med),
@@ -359,4 +388,4 @@ class CatalogIndex:
         if listing_key in self.by_key:
             self.by_key[listing_key]['auth'] = self.auth_map[listing_key]
         if not self.demo:
-            (OUT / 'photo_authenticity.json').write_text(json.dumps(self.auth_map, indent=2))
+            (self.cache_dir / 'photo_authenticity.json').write_text(json.dumps(self.auth_map, indent=2))

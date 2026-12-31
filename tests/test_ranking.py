@@ -55,7 +55,7 @@ def test_most_recent_click_gets_full_weight(demo_client):
 
     engine = demo_client.app.feed
     clicks = engine.store.get_recent_clicks(limit=10)
-    mat, weights, _ = engine._build_session_signals({}, clicks)
+    mat, weights, _, _ = engine._build_session_signals({}, clicks)
     vectors = demo_client.app.catalog.vectors
 
     assert weights[0] == 1.0 and weights[1] < 1.0

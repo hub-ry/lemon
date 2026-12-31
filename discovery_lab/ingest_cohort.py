@@ -15,25 +15,19 @@ from pathlib import Path
 
 import certifi
 import numpy as np
-import torch
-from huggingface_hub import hf_hub_download
 from PIL import Image, ImageOps
-from safetensors.torch import load_file
 from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
-from transformers import SiglipVisionConfig, SiglipVisionModel
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from benchmark_moda import REPO_ID as MODA_REPO, bootstrap_delta  # noqa: E402
-from discovery_ops import effective_max_price, infer_category, normalize_size  # noqa: E402
-from expert import deterministic_reject_reason  # noqa: E402
-from extract import OUT  # noqa: E402
-from policy import fit  # noqa: E402
-from siglip import convert  # noqa: E402
+from discovery_lab.benchmark_moda import REPO_ID as MODA_REPO, bootstrap_delta  # noqa: E402
+from lemon_app.config import OUT  # noqa: E402
+from lemon_app.discovery_ops import effective_max_price, infer_category, normalize_size, presentation_audit  # noqa: E402
+from lemon_app.filters import deterministic_reject_reason, fit  # noqa: E402
 
 COHORTS_DIR = OUT / 'cohorts'
 EXTREME_COHORT_IMGS = Path('/Volumes/EXTREME/depop-finder-image-cache/cohorts')
@@ -175,13 +169,16 @@ def _download_one(rec, img_dir: Path, timeout_s=15.0):
 
 def _encode_vit_model(rows, state_dict, batch_size=32, label='model', strip_bg=False):
     """Keep preprocessing identical to discovery_lab/siglip.py and benchmark_moda.py."""
+    import torch
+    from transformers import SiglipVisionConfig, SiglipVisionModel
+
     device = 'mps' if torch.backends.mps.is_available() else 'cpu'
     model = SiglipVisionModel(SiglipVisionConfig()).vision_model.eval()
     model.load_state_dict(state_dict, strict=True)
     model = model.to(device)
     strip_fn = None
     if strip_bg:
-        from lens import strip_background_pil
+        from discovery_lab.lens import strip_background_pil
 
         strip_fn = strip_background_pil
     outputs = []
@@ -201,6 +198,10 @@ def _encode_vit_model(rows, state_dict, batch_size=32, label='model', strip_bg=F
 
 
 def encode_both_encoders(rows, strip_bg=False):
+    from huggingface_hub import hf_hub_download
+    from safetensors.torch import load_file
+    from discovery_lab.siglip import convert
+
     siglip_path = next(Path.home().glob('.cache/huggingface/hub/models--timm--ViT-B-16-SigLIP/snapshots/*/open_clip_model.safetensors'))
     siglip_x = _encode_vit_model(rows, convert(load_file(siglip_path)), label='siglip', strip_bg=strip_bg)
 
@@ -261,6 +262,7 @@ def atomic_write_cohort(out_dir: Path, rows, siglip_raw, moda_raw, manifest: dic
                 rows=json.dumps(rows),
                 siglip=np.asarray(siglip_raw, dtype=np.float32),
                 moda=np.asarray(moda_raw, dtype=np.float32),
+                strip_bg=np.array(bool(manifest.get('strip_bg', False))),
             )
             f.flush()
             os.fsync(f.fileno())
@@ -397,17 +399,21 @@ def evaluate_cohort(cohort_id: str, db_path: Path = ROOT / 'lemon_prospects.sqli
 
     votes = {}
     arms = {}
+    positions = {}
     if db_path.exists():
         with sqlite3.connect(f'file:{db_path}?mode=ro', uri=True) as db:
-            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if 'cohort_votes' in tables:
-                for lk, label, arm in db.execute(
-                    'SELECT listing_key, label, arm FROM cohort_votes WHERE cohort_id = ?',
+            columns = {r[1] for r in db.execute('PRAGMA table_info(cohort_votes)')}
+            if columns:
+                position = 'presented_idx' if 'presented_idx' in columns else 'NULL'
+                elapsed = 'elapsed_ms' if 'elapsed_ms' in columns else 'NULL'
+                for lk, label, arm, p_idx, ms in db.execute(
+                    f'SELECT listing_key, label, arm, {position}, {elapsed} FROM cohort_votes WHERE cohort_id = ?',
                     (cohort_id,),
                 ):
                     if lk in by_key:
                         votes[lk] = int(label)
                         arms[lk] = arm or ''
+                        positions[lk] = (p_idx, ms)
 
     rated = [by_key[k] for k in votes]
     if len(rated) < 10:
@@ -457,6 +463,11 @@ def evaluate_cohort(cohort_id: str, db_path: Path = ROOT / 'lemon_prospects.sqli
             arm_likes[a] += 1
     for a, tot in sorted(arm_totals.items()):
         out['arm_precision'][a] = {'likes': arm_likes[a], 'n': tot, 'rate': round(arm_likes[a] / tot, 4)}
+
+    # None for cohorts rated before presented_idx was logged.
+    out['presentation_audit'] = presentation_audit([
+        (*positions[lk], lbl, by_key[lk]['frozen_combo']) for lk, lbl in votes.items()
+    ])
 
     return out
 

@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageOps
 from sklearn.preprocessing import normalize
 
-from extract import OUT
+from lemon_app.config import OUT
 
 INSPO_VEC_CACHE = OUT / 'inspo_vecs.npz'
 LENS_CROP_DIR = OUT / 'lens_crops'
@@ -56,8 +56,8 @@ def _load_models():
         from safetensors.torch import load_file
         from transformers import SiglipVisionConfig, SiglipVisionModel
 
-        from benchmark_moda import REPO_ID as MODA_REPO
-        from siglip import convert
+        from discovery_lab.benchmark_moda import REPO_ID as MODA_REPO
+        from discovery_lab.siglip import convert
 
         device = 'mps' if torch.backends.mps.is_available() else 'cpu'
         siglip_path = next(
@@ -179,13 +179,14 @@ def encode_image_bytes(raw_bytes, segment=True, slot='auto'):
     return vec, cutout_im if seg_meta['segmented'] else None, seg_meta
 
 
-def load_or_encode_inspo(inspo_items):
-    """Return dict[inspo_id -> combo_vec], disk-cached in .cache/discovery/inspo_vecs.npz."""
+def load_or_encode_inspo(inspo_items, strip_bg=False):
+    """Return dict[inspo_id -> combo_vec], disk-cached per embedding mode."""
     if not inspo_items:
         return {}
     ids = [it['id'] for it in inspo_items]
-    if INSPO_VEC_CACHE.exists():
-        cached = np.load(INSPO_VEC_CACHE)
+    cache_path = (OUT / 'inspo_vecs_nobg.npz') if strip_bg else INSPO_VEC_CACHE
+    if cache_path.exists():
+        cached = np.load(cache_path)
         cached_ids = [str(x) for x in cached['ids']]
         if cached_ids == ids:
             vecs = cached['vecs']
@@ -194,7 +195,9 @@ def load_or_encode_inspo(inspo_items):
     chunks = []
     for i in range(0, len(inspo_items), 16):
         batch = [Image.open(it['path']) for it in inspo_items[i:i + 16]]
+        if strip_bg:
+            batch = [strip_background_pil(im) for im in batch]
         chunks.append(_encode_pil_batch(batch))
     vecs = np.vstack(chunks)
-    np.savez_compressed(INSPO_VEC_CACHE, ids=np.array(ids), vecs=vecs)
+    np.savez_compressed(cache_path, ids=np.array(ids), vecs=vecs)
     return {cid: vecs[i] for i, cid in enumerate(ids)}

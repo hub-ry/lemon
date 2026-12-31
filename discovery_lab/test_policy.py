@@ -1,7 +1,7 @@
 import numpy as np
 from sklearn.preprocessing import normalize
 
-from policy import Discovery, chronological, collaborative, groups, replay
+from discovery_lab.policy import Discovery, chronological, collaborative, groups, replay
 
 
 def sample():

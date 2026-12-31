@@ -1,6 +1,6 @@
 """Unit tests for pricing bands, size normalization, nudges, brand discovery, and closet recipes."""
-import discovery_ops as ops
-from expert import deterministic_reject_reason
+from lemon_app import discovery_ops as ops
+from lemon_app.filters import deterministic_reject_reason
 
 
 def test_category_price_bands_allow_outerwear_above_40():
@@ -138,4 +138,29 @@ def test_big_brother_quip_prioritizes_fit_then_price():
     assert steal['tone'] == 'buy' and 'steal' in steal['text'].lower()
 
 
+def test_presentation_audit_flags_rank_ordered_queue():
+    import numpy as np
 
+    n = 80
+    # Top-first queue: score falls with position, likes and dwell time fall off late.
+    ordered = [(i, 1500 - 10 * i, int(i < 20), float(n - i)) for i in range(n)]
+    audit = ops.presentation_audit(ordered)
+    assert audit['score_position_spearman'] < -0.9
+    assert audit['quarters'][0]['like_rate'] > audit['quarters'][-1]['like_rate']
+    assert audit['quarters'][0]['median_ms'] > audit['quarters'][-1]['median_ms']
+
+    rng = np.random.default_rng(0)
+    perm = rng.permutation(n)
+    shuffled = [(int(pos), 1000, lbl, score) for pos, (_, _, lbl, score) in zip(perm, ordered)]
+    assert abs(ops.presentation_audit(shuffled)['score_position_spearman']) < 0.3
+
+
+def test_presentation_audit_skips_votes_without_position():
+    votes = [(None, None, 1, 0.5)] * 20 + [(i, 900, 0, 0.1 * i) for i in range(4)]
+    assert ops.presentation_audit(votes) is None
+
+
+def test_presentation_audit_handles_ties():
+    votes = [(i, None, 1, i // 4) for i in range(8)]
+    assert ops.presentation_audit(votes)['score_position_spearman'] == 0.8729
+    assert ops.presentation_audit([(0, None, 1, i) for i in range(8)])['score_position_spearman'] is None
