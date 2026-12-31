@@ -112,7 +112,13 @@ def test_http_server_endpoints_end_to_end(tmp_path):
         assert len(closet['prospects']) == 1
         assert closet['prospects'][0]['board'] == 'Dark'
 
-        snap = json.loads(urllib.request.urlopen(f'{base}/api/snapshot/0', timeout=5).read())
+        snap_req = urllib.request.Request(
+            f'{base}/api/snapshot/0',
+            data=json.dumps({'check_live': False}).encode(),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        snap = json.loads(urllib.request.urlopen(snap_req, timeout=5).read())
         assert snap['item']['prospected'] is True
         assert 'availability' in snap
 
@@ -169,7 +175,7 @@ def test_http_server_endpoints_end_to_end(tmp_path):
 
 
 def test_sold_items_hidden_from_explore_and_scrape_plan_builds(tmp_path):
-    from scrape_plan import build_scrape_plan
+    from discovery_lab.scrape_plan import build_scrape_plan
 
     app = LemonApp(demo=True, db_path=tmp_path / 'sold.sqlite', demo_dir=tmp_path / 'imgs')
     app.store.set_listing_status('demo:1', 'sold', 'http_404')
@@ -303,15 +309,74 @@ def test_post_rejects_cross_origin_dns_rebinding_and_non_json(tmp_path):
         server.server_close()
 
 
+def test_get_checks_host_and_snapshot_requires_post(tmp_path):
+    """GET requests must reject non-localhost Host (DNS rebinding), and paid /api/snapshot must require POST."""
+    import urllib.error
+
+    server, _ = create_server(port=0, demo=True, db_path=tmp_path / 'getsec.sqlite', demo_dir=tmp_path / 'imgs')
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    base = f'http://127.0.0.1:{port}'
+    try:
+        # 1. GET with non-localhost Host header must be rejected with 403.
+        req_rebind = urllib.request.Request(f'{base}/api/feed', headers={'Host': f'evil.example:{port}'})
+        try:
+            urllib.request.urlopen(req_rebind, timeout=5)
+            raise AssertionError('Expected 403 for GET with non-localhost Host')
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+
+        # 2. GET /api/snapshot/0 must be rejected with 405 Method Not Allowed.
+        try:
+            urllib.request.urlopen(f'{base}/api/snapshot/0', timeout=5)
+            raise AssertionError('Expected 405 for GET /api/snapshot/0')
+        except urllib.error.HTTPError as e:
+            assert e.code == 405
+
+        # 3. Cross-origin POST /api/snapshot/0 must be rejected with 403.
+        req_evil = urllib.request.Request(
+            f'{base}/api/snapshot/0',
+            data=json.dumps({'check_live': False}).encode(),
+            headers={'Content-Type': 'application/json', 'Origin': 'https://evil.example'},
+            method='POST',
+        )
+        try:
+            urllib.request.urlopen(req_evil, timeout=5)
+            raise AssertionError('Expected 403 for cross-origin POST /api/snapshot/0')
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+
+        # 4. Same-origin JSON POST /api/snapshot/0 succeeds.
+        req_ok = urllib.request.Request(
+            f'{base}/api/snapshot/0',
+            data=json.dumps({'check_live': False}).encode(),
+            headers={'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{port}'},
+            method='POST',
+        )
+        snap = json.loads(urllib.request.urlopen(req_ok, timeout=5).read())
+        assert snap['item']['id'] == 0 and 'verdict' in snap
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_lemon_app_import_isolation():
-    """Enforce module boundary: lemon_app must never import heavy ML or legacy swipe_deck at top level."""
+    """Enforce module boundary: lemon_app must never import heavy ML, legacy prototypes, or sys.path-hack discovery_lab."""
     import ast
     from pathlib import Path
 
-    forbidden = {'torch', 'transformers', 'rembg', 'swipe_deck', 'personal_finder'}
+    forbidden = {
+        'torch', 'transformers', 'rembg', 'swipe_deck', 'personal_finder',
+        'discovery_ops', 'expert', 'extract', 'policy', 'lens', 'ingest_cohort',
+    }
     lemon_dir = Path(__file__).resolve().parents[1] / 'lemon_app'
     for py_file in lemon_dir.glob('*.py'):
-        tree = ast.parse(py_file.read_text(encoding='utf-8'))
+        src = py_file.read_text(encoding='utf-8')
+        assert "'discovery_lab'" not in src and '"discovery_lab"' not in src, (
+            f'{py_file.name} should not inject discovery_lab onto sys.path'
+        )
+        tree = ast.parse(src)
         for node in tree.body:
             if isinstance(node, ast.Import):
                 for alias in node.names:

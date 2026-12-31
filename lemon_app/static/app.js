@@ -57,20 +57,20 @@ function pinCardHtml(it) {
     : '';
   return `
     <div class="pin ${it.prospected ? 'is-prospected' : ''}" data-id="${it.id}" data-key="${esc(it.listing_key)}">
-      <div class="pin-frame" onclick="openSnapshot(${it.id}, '${esc(it.listing_key)}')">
+      <div class="pin-frame" data-action="open-snapshot" data-id="${it.id}" data-key="${esc(it.listing_key)}">
         <img src="${it.photo}" loading="lazy" alt="">
         <div class="pin-overlay">
-          <div class="pin-top" onclick="event.stopPropagation()">
+          <div class="pin-top" data-stop-prop="1">
             <span></span>
-            <button class="prospect-btn ${it.prospected ? 'saved' : ''}" onclick="toggleProspect(this, '${esc(it.listing_key)}')">
+            <button class="prospect-btn ${it.prospected ? 'saved' : ''}" data-action="toggle-prospect" data-key="${esc(it.listing_key)}">
               ${it.prospected ? 'Saved ✓' : 'Save'}
             </button>
           </div>
-          <div class="pin-bottom" onclick="event.stopPropagation()">
+          <div class="pin-bottom" data-stop-prop="1">
             <span style="display:inline-flex;gap:4px;align-items:center">
               <span class="price-tag">${fmtPrice(it.price)}</span>${dealHtml}
             </span>
-            <button class="icon-btn" title="Hide" onclick="dismissPin(this, '${esc(it.listing_key)}')">×</button>
+            <button class="icon-btn" title="Hide" data-action="dismiss-pin" data-key="${esc(it.listing_key)}">×</button>
           </div>
         </div>
       </div>
@@ -98,7 +98,7 @@ async function loadFeed() {
   document.getElementById('navBlind').textContent = data.fresh_count ? `Blind Eval (${data.fresh_count})` : 'Blind Eval';
   document.getElementById('feedMeta').textContent = `${data.total} items`;
   document.getElementById('seedBadge').innerHTML = data.seed
-    ? `<button class="chip seed-chip" onclick="clearLens()">${esc(data.seed.slice(0, 32))} ×</button>`
+    ? `<button class="chip seed-chip" data-action="clear-lens">${esc(data.seed.slice(0, 32))} ×</button>`
     : '';
   renderLensStrip(data);
   const el = document.getElementById('view-explore');
@@ -142,7 +142,7 @@ function renderPeakOutfits(res) {
           <option value="nb_pro">NB Pro (best lookbook)</option>
           <option value="bfl_4b">FLUX.2 4B (fast)</option>
         </select>
-        <button class="restyle-btn" onclick="loadPeakOutfits(true)">Generate new looks</button>
+        <button class="restyle-btn" data-action="regen-peak">Generate new looks</button>
       </div>
     </div>`;
   if (!outfits.length) {
@@ -163,7 +163,7 @@ function renderPeakOutfits(res) {
         </div>
         <p style="margin:0;font-size:14px;color:var(--muted)">${esc(o.note)}</p>
         <div class="peak-pieces">
-          ${o.items.map(it => `<button type="button" class="peak-piece" onclick="openSnapshot(${it.id}, '${esc(it.listing_key)}')"><img src="${it.photo}" alt=""><span><strong>${esc(it.brand || 'Vintage')}</strong> · ${fmtPrice(it.price)}</span></button>`).join('')}
+          ${o.items.map(it => `<button type="button" class="peak-piece" data-action="open-snapshot" data-id="${it.id}" data-key="${esc(it.listing_key)}"><img src="${it.photo}" alt=""><span><strong>${esc(it.brand || 'Vintage')}</strong> · ${fmtPrice(it.price)}</span></button>`).join('')}
           ${o.closet_items.map(c => `<div class="peak-piece" style="cursor:default"><img src="${c.photo}" alt=""><span>${esc(c.name.split('(')[0].trim())} · Owned</span></div>`).join('')}
         </div>
       </div>
@@ -200,7 +200,7 @@ function renderLensStrip(data) {
   if (chips.length) {
     parts.push('<span style="font:11px var(--mono);color:var(--muted);text-transform:uppercase">Nudge</span>');
     chips.forEach(c => parts.push(`<span class="brand-pill">${esc(c.label)}</span>`));
-    parts.push('<button class="chip" style="font-size:12.5px" onclick="document.getElementById(\'prefaceInput\').value=\'\';loadFeed()">clear</button>');
+    parts.push('<button class="chip" style="font-size:12.5px" data-action="clear-nudge">clear</button>');
   }
   const brands = data.discovered_brands || [];
   if (brands.length) {
@@ -208,7 +208,7 @@ function renderLensStrip(data) {
     brands.forEach(b => {
       const med = b.median_price ? ` · ~$${Math.round(b.median_price)}` : '';
       const tag = b.is_new ? 'NEW ' : '';
-      parts.push(`<button class="brand-pill ${b.is_new ? 'is-new' : ''}" onclick="filterBrand('${esc(b.brand)}')">${tag}${esc(b.brand)}${med}</button>`);
+      parts.push(`<button class="brand-pill ${b.is_new ? 'is-new' : ''}" data-action="filter-brand" data-brand="${esc(b.brand)}">${tag}${esc(b.brand)}${med}</button>`);
     });
   }
   if (parts.length && VIEW === 'explore') {
@@ -289,7 +289,11 @@ async function openSnapshot(id, listingKey = '') {
   const simParams = new URLSearchParams({ max_price: maxP, strict_fit: strict });
 
   const [snap, sim] = await Promise.all([
-    api('/api/snapshot/' + id),
+    api('/api/snapshot/' + id, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ check_live: true }),
+    }),
     api('/api/similar/' + id + '?' + simParams),
   ]);
 
@@ -317,7 +321,7 @@ function renderSimilarBoard(sim) {
   brandsEl.innerHTML = brands.map(b => {
     const med = b.median_price ? ` · ~$${Math.round(b.median_price)}` : '';
     const tag = b.is_new ? 'NEW ' : '';
-    return `<button class="brand-pill ${b.is_new ? 'is-new' : ''}" onclick="filterBrand('${esc(b.brand)}')">${tag}${esc(b.brand)}${med}</button>`;
+    return `<button class="brand-pill ${b.is_new ? 'is-new' : ''}" data-action="filter-brand" data-brand="${esc(b.brand)}">${tag}${esc(b.brand)}${med}</button>`;
   }).join('');
   const items = (sim && sim.items) || [];
   board.innerHTML = items.length
@@ -329,7 +333,7 @@ function renderModalRecipes(recipes) {
   const el = document.getElementById('modalRecipeStrip');
   if (!el) return;
   el.innerHTML = recipes.map((r, idx) => `
-    <button type="button" class="recipe-btn ${idx === 0 ? 'active' : ''}" onclick="applyRecipe(${idx})" title="${esc(r.tagline)}">${esc(r.name)}</button>
+    <button type="button" class="recipe-btn ${idx === 0 ? 'active' : ''}" data-action="apply-recipe" data-idx="${idx}" title="${esc(r.tagline)}">${esc(r.name)}</button>
   `).join('');
 }
 
@@ -346,7 +350,7 @@ function applyRecipe(idx) {
 function renderModalClosetChips(allCloset) {
   document.getElementById('modalClosetChips').innerHTML = allCloset.map(c => `
     <button type="button" class="c-chip ${MODAL_CLOSET_IDS.includes(c.id) ? 'selected' : ''}"
-      onclick="toggleModalCloset('${c.id}')">${esc(c.name.split('(')[0].trim())}</button>
+      data-action="toggle-modal-closet" data-closet-id="${esc(c.id)}">${esc(c.name.split('(')[0].trim())}</button>
   `).join('');
 }
 
@@ -393,12 +397,12 @@ function renderModalDetails(snap) {
   document.getElementById('detailPane').innerHTML = `
     <div class="detail-top">
       <div style="display:flex;gap:8px;align-items:center">
-        <button class="prospect-btn ${it.prospected ? 'saved' : ''}" onclick="toggleProspect(this, '${esc(it.listing_key)}')">
+        <button class="prospect-btn ${it.prospected ? 'saved' : ''}" data-action="toggle-prospect" data-key="${esc(it.listing_key)}">
           ${it.prospected ? 'Saved ✓' : 'Save'}
         </button>
         ${availPill}
       </div>
-      <button class="close-btn" onclick="document.getElementById('snapModal').close()" aria-label="Close">×</button>
+      <button class="close-btn" data-action="close-modal" aria-label="Close">×</button>
     </div>
 
     <div class="listing-head">
@@ -452,8 +456,8 @@ function renderProspects() {
   const cats = ['', 'outerwear', 'pants', 'knits', 'tops', 'accessories'];
   const items = data.prospects.filter(it => !PROSPECT_CAT || it.category === PROSPECT_CAT);
   const bar = `<div style="display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap">
-    ${cats.map(c => `<button class="chip ${PROSPECT_CAT === c ? 'active' : ''}" onclick="PROSPECT_CAT='${c}';renderProspects()">${c ? c[0].toUpperCase() + c.slice(1) : 'All'}</button>`).join('')}
-    <button class="c-chip" style="margin-left:auto" onclick="sweepSavedLiveness(this)">Check availability</button>
+    ${cats.map(c => `<button class="chip ${PROSPECT_CAT === c ? 'active' : ''}" data-action="filter-prospect-cat" data-cat="${esc(c)}">${c ? c[0].toUpperCase() + c.slice(1) : 'All'}</button>`).join('')}
+    <button class="c-chip" style="margin-left:auto" data-action="sweep-liveness">Check availability</button>
   </div>`;
   el.innerHTML = bar + (items.length
     ? `<div class="masonry">${items.map(it => pinCardHtml({ ...it, prospected: true, source: it.listing_key.split(':')[0] })).join('')}</div>`
@@ -478,12 +482,12 @@ async function loadCloset() {
               <option value="dark brown suede clogs (Birkenstock Boston style)">Brown suede clogs</option>
               <option value="stealth black technical trail sneakers">Black trail sneakers</option>
             </select>
-            <button class="restyle-btn" id="studioGoBtn" onclick="renderStudioOutfit()">Visualize</button>
+            <button class="restyle-btn" id="studioGoBtn" data-action="render-studio">Visualize</button>
           </div>
         </div>
         <div class="closet-grid" id="studioClosetGrid">
           ${data.closet.map(c => `
-            <div class="closet-card ${STUDIO_IDS.includes(c.id) ? 'picked' : ''}" onclick="toggleStudioPiece('${c.id}', this)">
+            <div class="closet-card ${STUDIO_IDS.includes(c.id) ? 'picked' : ''}" data-action="toggle-studio-piece" data-closet-id="${esc(c.id)}">
               <img src="${c.photo}" alt="">
               <div class="cap"><div class="slot">${esc(c.slot)}</div>${esc(c.name)}</div>
             </div>`).join('')}
@@ -521,7 +525,7 @@ async function loadInspo() {
   CLOSET_DATA = data;
   document.getElementById('view-inspo').innerHTML = data.inspo.map(ins => `
     <div class="pin">
-      <div class="pin-frame" onclick="findByInspo('${esc(ins.id)}')" title="Find similar listings & brands"><img src="${ins.photo}" loading="lazy" alt=""></div>
+      <div class="pin-frame" data-action="find-inspo" data-inspo-id="${esc(ins.id)}" title="Find similar listings & brands"><img src="${ins.photo}" loading="lazy" alt=""></div>
       <div class="pin-foot"><div class="pin-caption">${esc(ins.label)}</div></div>
     </div>`).join('');
 }
@@ -549,7 +553,7 @@ async function loadFlagged() {
               <div style="font-weight:600;margin-bottom:4px">${esc(it.title)}</div>
               <div style="font-size:13px;color:var(--muted)">${esc(it.reason)}</div>
             </div>
-            <button class="chip" onclick="unflagPin('${esc(it.listing_key)}')">Restore</button>
+            <button class="chip" data-action="unflag-pin" data-key="${esc(it.listing_key)}">Restore</button>
           </div>`).join('')}
       </div>
     </div>`;
@@ -580,7 +584,7 @@ let BLIND_CARD_SHOWN_AT = 0;
 function renderBlindCard() {
   const root = document.getElementById('view-blind');
   if (!BLIND_COHORT) {
-    root.innerHTML = '<div class="section-box"><h2>No fresh cohort ingested</h2><button class="restyle-btn" onclick="reloadCohorts()">Reload</button></div>';
+    root.innerHTML = '<div class="section-box"><h2>No fresh cohort ingested</h2><button class="restyle-btn" data-action="reload-cohorts">Reload</button></div>';
     return;
   }
   const it = BLIND_QUEUE[0];
@@ -589,7 +593,7 @@ function renderBlindCard() {
       <div class="section-box" style="max-width:760px">
         <h2>Blind Eval complete (<code>${esc(BLIND_COHORT)}</code>)</h2>
         <p style="color:var(--muted)">Rated <strong>${BLIND_RATED}</strong> items.</p>
-        <button class="restyle-btn" onclick="showBlindMetrics()">Show frozen metrics</button>
+        <button class="restyle-btn" data-action="show-blind-metrics">Show frozen metrics</button>
         <div id="blindMetricsBox" style="margin-top:14px"></div>
       </div>`;
     return;
@@ -609,14 +613,14 @@ function renderBlindCard() {
           <h3 style="margin:0;font:bold 22px/1.25 var(--serif)">${esc(it.title || it.brand || 'Untitled')}</h3>
           <div style="font:14px var(--mono);color:var(--muted)">${esc(it.brand || 'Unbranded')} · ${fmtPrice(it.price)} · Size ${esc(it.size || '?')} · ${esc(it.source)}</div>
           <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px">
-            <button class="restyle-btn" style="background:var(--buy-ink);border-color:var(--buy-ink);padding:8px 18px" onclick="voteBlind(1, false)">Like (L)</button>
-            <button class="prospect-btn" style="padding:8px 18px" onclick="voteBlind(1, true)">Like + Save (S)</button>
-            <button class="c-chip" style="padding:8px 18px" onclick="voteBlind(-1, false)">Pass (P)</button>
-            <button class="c-chip" style="padding:8px 14px" onclick="openSnapshot(${it.id})">Try-On (M)</button>
+            <button class="restyle-btn" style="background:var(--buy-ink);border-color:var(--buy-ink);padding:8px 18px" data-action="vote-blind" data-label="1" data-save="0">Like (L)</button>
+            <button class="prospect-btn" style="padding:8px 18px" data-action="vote-blind" data-label="1" data-save="1">Like + Save (S)</button>
+            <button class="c-chip" style="padding:8px 18px" data-action="vote-blind" data-label="-1" data-save="0">Pass (P)</button>
+            <button class="c-chip" style="padding:8px 14px" data-action="open-snapshot" data-id="${it.id}">Try-On (M)</button>
           </div>
           ${it.url ? `<div><a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open listing ↗</a></div>` : ''}
           <div style="border-top:1px solid var(--rule);padding-top:12px;margin-top:14px">
-            <button class="c-chip" onclick="showBlindMetrics()">Show metrics</button>
+            <button class="c-chip" data-action="show-blind-metrics">Show metrics</button>
             <div id="blindMetricsBox" style="margin-top:10px"></div>
           </div>
         </div>
@@ -764,6 +768,33 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     document.getElementById('prefaceInput').focus();
   }
+});
+
+document.addEventListener('click', e => {
+  const target = e.target.closest('[data-action], [data-stop-prop]');
+  if (!target || target.hasAttribute('data-stop-prop')) return;
+  const action = target.dataset.action;
+  if (action === 'set-view') setView(target.dataset.view);
+  else if (action === 'render-mannequin') renderMannequinNow(target.dataset.backend || '');
+  else if (action === 'open-snapshot') openSnapshot(Number(target.dataset.id), target.dataset.key || '');
+  else if (action === 'toggle-prospect') toggleProspect(target, target.dataset.key || '');
+  else if (action === 'dismiss-pin') dismissPin(target, target.dataset.key || '');
+  else if (action === 'clear-lens') clearLens();
+  else if (action === 'clear-nudge') { document.getElementById('prefaceInput').value = ''; loadFeed(); }
+  else if (action === 'filter-brand') filterBrand(target.dataset.brand || '');
+  else if (action === 'regen-peak') loadPeakOutfits(true);
+  else if (action === 'apply-recipe') applyRecipe(Number(target.dataset.idx));
+  else if (action === 'toggle-modal-closet') toggleModalCloset(target.dataset.closetId || '');
+  else if (action === 'close-modal') document.getElementById('snapModal')?.close();
+  else if (action === 'filter-prospect-cat') { PROSPECT_CAT = target.dataset.cat || ''; renderProspects(); }
+  else if (action === 'sweep-liveness') sweepSavedLiveness(target);
+  else if (action === 'render-studio') renderStudioOutfit();
+  else if (action === 'toggle-studio-piece') toggleStudioPiece(target.dataset.closetId || '', target);
+  else if (action === 'find-inspo') findByInspo(target.dataset.inspoId || '');
+  else if (action === 'unflag-pin') unflagPin(target.dataset.key || '');
+  else if (action === 'reload-cohorts') reloadCohorts();
+  else if (action === 'show-blind-metrics') showBlindMetrics();
+  else if (action === 'vote-blind') voteBlind(Number(target.dataset.label), target.dataset.save === '1');
 });
 
 loadFeed();

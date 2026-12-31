@@ -9,7 +9,7 @@
 <body>
 
 <header class="topbar">
-  <button class="brand" onclick="setView('explore')">
+  <button class="brand" data-action="set-view" data-view="explore">
     <svg viewBox="0 0 54 48" aria-hidden="true">
       <path fill="#161513" d="M34 13Q24 -4 11 5Q18 16 34 13M34 14Q39 2 50 4Q48 13 34 14"/>
       <path fill="#efe84b" stroke="#161513" stroke-width="2.5" d="M5 35C5 22 19 11 34 13L43 11L45 17C50 30 34 45 16 43L7 45Z"/>
@@ -102,8 +102,8 @@
             <button class="restyle-btn" id="restyleBtn">Render</button>
           </div>
           <div class="render-meta-row">
-            <button type="button" class="c-chip" id="upgradeProBtn" onclick="renderMannequinNow('nb_pro')">NB Pro</button>
-            <button type="button" class="c-chip" id="turnaroundBtn" onclick="renderMannequinNow('bfl_2x2')">2x2 Angles</button>
+            <button type="button" class="c-chip" id="upgradeProBtn" data-action="render-mannequin" data-backend="nb_pro">NB Pro</button>
+            <button type="button" class="c-chip" id="turnaroundBtn" data-action="render-mannequin" data-backend="bfl_2x2">2x2 Angles</button>
             <span id="mannequinBadge" class="badge-mono"></span>
           </div>
         </div>

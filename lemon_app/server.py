@@ -12,8 +12,6 @@ from urllib.parse import parse_qs, urlparse
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-if str(ROOT / 'discovery_lab') not in sys.path:
-    sys.path.insert(0, str(ROOT / 'discovery_lab'))
 
 from lemon_app.catalog import CatalogIndex  # noqa: E402
 from lemon_app.config import (  # noqa: E402
@@ -92,7 +90,19 @@ def make_handler(app: LemonApp):
             self.end_headers()
             self.wfile.write(raw)
 
+        def _check_host(self):
+            """Block DNS rebinding on both GET and POST requests."""
+            port = self.server.server_port
+            allowed_hosts = {f'127.0.0.1:{port}', f'localhost:{port}', '127.0.0.1', 'localhost'}
+            host = (self.headers.get('Host') or '').strip().lower()
+            if host not in allowed_hosts:
+                self._json({'ok': False, 'error': 'Forbidden host'}, HTTPStatus.FORBIDDEN)
+                return False
+            return True
+
         def do_GET(self):
+            if not self._check_host():
+                return
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
@@ -138,11 +148,14 @@ def make_handler(app: LemonApp):
             if path == '/api/closet':
                 return self._json(app.feed.get_closet_and_profile())
             if path.startswith('/api/snapshot/'):
-                sid = path.split('/')[-1]
-                if not sid.isdigit() or int(sid) not in app.catalog.by_id:
-                    return self._json({'error': 'not_found'}, HTTPStatus.NOT_FOUND)
-                check_live = qs.get('check_live', ['1'])[0] != '0'
-                return self._json(app.providers.get_or_build_snapshot(int(sid), check_live=check_live))
+                self.send_response(HTTPStatus.METHOD_NOT_ALLOWED)
+                self.send_header('Allow', 'POST')
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                raw = json.dumps({'ok': False, 'error': 'Use POST /api/snapshot/<id>'}).encode('utf-8')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
             if path.startswith('/api/similar/'):
                 sid = path.split('/')[-1]
                 if not sid.isdigit() or int(sid) not in app.catalog.by_id:
@@ -175,12 +188,9 @@ def make_handler(app: LemonApp):
 
         def _check_post_security(self):
             """Block cross-origin browser POSTs, no-cors text/plain triggers, and DNS rebinding."""
-            port = self.server.server_port
-            allowed_hosts = {f'127.0.0.1:{port}', f'localhost:{port}', '127.0.0.1', 'localhost'}
-            host = (self.headers.get('Host') or '').strip().lower()
-            if host not in allowed_hosts:
-                self._json({'ok': False, 'error': 'Forbidden host'}, HTTPStatus.FORBIDDEN)
+            if not self._check_host():
                 return False
+            port = self.server.server_port
             origin = (self.headers.get('Origin') or '').strip().lower()
             if origin and origin not in {f'http://127.0.0.1:{port}', f'http://localhost:{port}'}:
                 self._json({'ok': False, 'error': 'Forbidden origin'}, HTTPStatus.FORBIDDEN)
@@ -196,6 +206,12 @@ def make_handler(app: LemonApp):
                 return
             path = urlparse(self.path).path
             body = self._read_body()
+            if path.startswith('/api/snapshot/'):
+                sid = path.split('/')[-1]
+                if not sid.isdigit() or int(sid) not in app.catalog.by_id:
+                    return self._json({'error': 'not_found'}, HTTPStatus.NOT_FOUND)
+                check_live = bool(body.get('check_live', True))
+                return self._json(app.providers.get_or_build_snapshot(int(sid), check_live=check_live))
             if path == '/api/prospect':
                 lk = body.get('listing_key', '')
                 board = body.get('board', 'Dark')
