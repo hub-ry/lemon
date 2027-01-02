@@ -6,8 +6,11 @@
 <title>Lemon / Architecture</title>
 <link rel="stylesheet" href="style.css">
 <script defer src="ui/lemon-mark.js"></script>
+<script defer src="theme.js"></script>
+<script defer src="ui/plaster.js"></script>
 </head>
 <body class="ry-light">
+<ry-plaster aria-hidden="true"></ry-plaster>
 <div class="ry-page">
 <header class="ry-head">
   <h1><a href="index.html"><lemon-mark></lemon-mark> Lemon</a></h1>
@@ -18,17 +21,9 @@
   <h2>How Lemon picks a piece</h2>
   <p>Three inputs shape one feed. A listing has to clear the practical checks before its visual match can move it up the list. Open a step below to see what happens.</p>
 </section>
-<figure class="flow" aria-label="Listings, visual taste and buying rules feed one ranker. Users can save a prospect, generate an outfit or pass.">
-  <div>Listings<small>Marketplace photos and measurements</small></div>
-  <div>Taste<small>Votes, saves and selected boards</small></div>
-  <div>Buying rules<small>Fit, budget and condition</small></div>
-  <span class="arrow" aria-hidden="true">↘</span><span class="arrow" aria-hidden="true">↓</span><span class="arrow" aria-hidden="true">↙</span>
-  <div class="rank">Explore<small>Filter → score with Big Brother → vary brands and categories</small></div>
-  <span class="arrow" aria-hidden="true">↙</span><span class="arrow" aria-hidden="true">↓</span><span class="arrow" aria-hidden="true">↘</span>
-  <div>Prospects<small>Save to Closet</small></div>
-  <div>Peak Outfits<small>Preview a combination</small></div>
-  <div>Pass<small>Dismiss a listing</small></div>
-  <figcaption style="grid-column:1/-1">↺ Saves, skipped listings and rejected outfits inform future suggestions.</figcaption>
+<figure class="diagram">
+  <a href="img/architecture.png"><img src="img/architecture.png" alt="Listings, taste, fit and price inform Big Brother. It ranks the feed. Saves and passes inform future recommendations, and Peak builds outfits."></a>
+  <figcaption>Open the diagram at full size.</figcaption>
 </figure>
 <details open><summary>01 &nbsp; Finding candidates</summary>
 <p>A request checks the local catalog and queues a marketplace hunt for Grokbot. If I paste a product link, Lemon can use words in the URL while the hunt is pending. Photo search compares the full image and any useful crops with catalog photos.</p></details>
@@ -42,7 +37,11 @@
 <details><summary>05 &nbsp; Learning from a pass</summary>
 <p>Closing a listing without saving it gives that piece a small, temporary penalty. Saving it clears the penalty. Deleting a Peak outfit rules out the same combination and can lower the score of similar combinations without rejecting every garment in the outfit.</p></details>
 </main>
-<footer>By <a href="https://ryhub.dev/">Ryan Hubbart</a> · <a href="https://github.com/hub-ry/lemon">Source code</a></footer>
+<footer>By <a href="https://ryhub.dev/">Ryan Hubbart</a> · <select id="theme" aria-label="Color theme">
+  <option value="system">System</option>
+  <option value="light">Light</option>
+  <option value="dark">Dark</option>
+</select></footer>
 </div>
 </body>
 </html>

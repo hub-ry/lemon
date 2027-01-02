@@ -6,8 +6,11 @@
 <title>Lemon / Outfits</title>
 <link rel="stylesheet" href="style.css">
 <script defer src="ui/lemon-mark.js"></script>
+<script defer src="theme.js"></script>
+<script defer src="ui/plaster.js"></script>
 </head>
 <body class="ry-light">
+<ry-plaster aria-hidden="true"></ry-plaster>
 <div class="ry-page">
 <header class="ry-head">
   <h1><a href="index.html"><lemon-mark></lemon-mark> Lemon</a></h1>
@@ -21,7 +24,11 @@
 <script src="looks.js"></script>
 <script src="outfits.js"></script>
 </main>
-<footer>By <a href="https://ryhub.dev/">Ryan Hubbart</a> · <a href="https://github.com/hub-ry/lemon">Source code</a></footer>
+<footer>By <a href="https://ryhub.dev/">Ryan Hubbart</a> · <select id="theme" aria-label="Color theme">
+  <option value="system">System</option>
+  <option value="light">Light</option>
+  <option value="dark">Dark</option>
+</select></footer>
 </div>
 </body>
 </html>

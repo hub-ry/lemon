@@ -11,7 +11,7 @@ function selectLook() {
   const [name, pieces] = looks[id - 1];
   const total = pieces.reduce((sum, [,price]) => sum + (price ?? 0), 0);
   detail.innerHTML = `<img src="img/look-${id}.jpg" alt="Generated outfit with ${name}">
-    <div><span class="number">Peak outfits &nbsp; / &nbsp; ${number(id)} of ${looks.length}</span>
+    <div><small>Peak outfits &nbsp; / &nbsp; ${number(id)} of ${looks.length}</small>
     <h2>${name}</h2>
     ${pieces.map(([label,price], i) => `<div class="piece"><img src="img/look-${id}-${i+1}.jpg" alt="">
       ${label}<span class="price">${price == null ? 'Owned' : '$' + price}</span></div>`).join('')}
