@@ -1,6 +1,7 @@
 """Explore feed ranking, Lemon Lens visual retrieval, blind cohort queue, and closet profile."""
 import base64
 import hashlib
+import threading
 
 import numpy as np
 
@@ -33,6 +34,7 @@ class FeedEngine:
         self.store = store
         self.style_cfg = style_cfg
         self.lens_queries = {}
+        self._lens_lock = threading.Lock()
         self.boards = DiscoverBoards(catalog, store)
 
     def _get_inspo_vec(self, inspo_id):
@@ -65,9 +67,7 @@ class FeedEngine:
             crop_path = LENS_CROP_DIR / f'{lid}.png'
             cutout_im.save(crop_path, format='PNG')
             crop_url = f'/photo/lens/{lid}.png'
-        if len(self.lens_queries) >= 32:
-            self.lens_queries.pop(next(iter(self.lens_queries)), None)
-        self.lens_queries[lid] = {
+        entry = {
             'views': views,
             'requested_slot': slot,
             'vec': vec,
@@ -75,6 +75,11 @@ class FeedEngine:
             'crop_url': crop_url,
             'seg': seg_meta,
         }
+        with self._lens_lock:
+            self.lens_queries.pop(lid, None)
+            self.lens_queries[lid] = entry
+            if len(self.lens_queries) > 32:
+                del self.lens_queries[next(iter(self.lens_queries))]
         prospects = self.store.get_prospects_map()
         seen_brands = set(self.catalog.liked_brands) | {
             (self.catalog.by_key[lk]['brand'] or '').strip().lower()
@@ -87,7 +92,7 @@ class FeedEngine:
         return {
             'ok': True,
             'lens_id': lid,
-            'label': self.lens_queries[lid]['label'],
+            'label': entry['label'],
             'crop_url': crop_url,
             'seg': seg_meta,
             'discovered_brands': discovered,
@@ -95,8 +100,9 @@ class FeedEngine:
 
     def _resolve_seed(self, lens_id='', inspo_id='', seed_id=None):
         """Resolve an optional visual search seed from a Lens upload, Inspo photo, or catalog item."""
-        if lens_id and lens_id in self.lens_queries:
-            q_entry = self.lens_queries[lens_id]
+        with self._lens_lock:
+            q_entry = self.lens_queries.get(lens_id)
+        if q_entry is not None:
             slot = q_entry.get('seg', {}).get('slot')
             slot_txt = f' ({slot})' if slot else ''
             return {
