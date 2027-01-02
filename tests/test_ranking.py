@@ -89,3 +89,30 @@ def test_exhausted_blind_queue_keeps_budget_and_auth_filters(demo_client):
     assert demo_client.get('/api/blind_queue?max_price=1')['items'] == []
     demo_client.app.catalog.by_key['demo:5']['auth'] = {'label': 'STOCK_DROPSHIP'}
     assert demo_client.get('/api/blind_queue?max_price=30')['remaining'] == 0
+
+
+def test_measured_misfit_beats_taste_in_every_recommendation(demo_client):
+    item = demo_client.app.catalog.by_key['demo:2']
+    item.update(taste_score=99, measurements=[dict(dimension='inseam', value=76.2, unit='cm',
+                                                   source='description')])
+    for path in ('/api/feed?category=pants', '/api/feed?seed_id=0', '/api/similar/0'):
+        assert 'demo:2' not in keys(demo_client.get(path))
+    unrestricted = demo_client.get('/api/feed?category=pants&strict_fit=0')
+    assert 'inseam' in next(i for i in unrestricted['items'] if i['listing_key'] == 'demo:2')['quip']['text']
+    assert 'demo:2' in keys(demo_client.get('/api/blind_queue'))
+
+
+def test_unknown_and_conflicting_inseams_drop_with_an_explanation(demo_client):
+    item = demo_client.app.catalog.by_key['demo:2']
+    url = '/api/feed?category=pants'
+    assert keys(demo_client.get(url))[0] == 'demo:2'
+    for title, warning in [('Wool pants', 'inseam'), ('Wool pants 35x34', 'conflict'),
+                           ('Wool pants 34x32', '32')]:
+        item.update(size='W34', title=title)
+        feed = demo_client.get(url)
+        assert keys(feed)[0] != 'demo:2'
+        match = next(i for i in feed['items'] if i['listing_key'] == 'demo:2')
+        assert warning in match['quip']['text'].lower()
+    item.update(title='Wool pants', measurements=[dict(dimension='inseam', value=34, unit='in',
+                                                        source='description')])
+    assert keys(demo_client.get(url))[0] == 'demo:2'

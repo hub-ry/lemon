@@ -4,10 +4,10 @@ import hashlib
 
 import numpy as np
 
+from lemon_app.big_brother import fit_advice
 from lemon_app.config import DEFAULT_STYLE_CONFIG, LENS_CROP_DIR
 from lemon_app.discovery_ops import (
     CATEGORY_PRICE_CAPS,
-    build_big_brother_quip,
     combine_rank_score,
     discover_brands_for_scores,
     diversify_feed,
@@ -260,7 +260,10 @@ class FeedEngine:
             if not ok:
                 continue
             pq, exact_hits, exp_hits = match
-            rank_score = self._score_candidate(it, ctx, exact_hits, exp_hits)
+            advice = fit_advice(it)
+            if strict_fit and advice.misfit and not board and cohort != 'archive':
+                continue
+            rank_score = self._score_candidate(it, ctx, exact_hits, exp_hits) + advice.adjustment
             lk = it['listing_key']
             p_info = prospects.get(lk)
             candidates.append((rank_score, {
@@ -273,7 +276,7 @@ class FeedEngine:
                 'taste_score': it['taste_score'],
                 'embedding_mode': it.get('embedding_mode', 'raw'),
                 'photo_quality': pq,
-                'quip': build_big_brother_quip(it),
+                'quip': advice.quip(it),
                 'expert_verdict': it['expert']['verdict'] if it['expert'] else None,
             }))
 
@@ -344,11 +347,14 @@ class FeedEngine:
             if use_bands and (it['price'] is None or it['price'] > effective_max_price(it['category'])):
                 continue
 
+            advice = fit_advice(it)
+            if strict_fit and advice.misfit:
+                continue
             vec = self.catalog.vectors[it['id']]
             sim = float(vec @ seed_vec)
             same_cat_bonus = 0.12 if it['category'] == seed_it['category'] else 0.0
             deal_boost = it['deal']['boost'] if it.get('deal') else 0.0
-            score = sim * 4.0 + same_cat_bonus + 0.15 * it['taste_score'] + 0.3 * deal_boost
+            score = advice.adjustment + sim * 4.0 + same_cat_bonus + 0.15 * it['taste_score'] + 0.3 * deal_boost
             p_info = prospects.get(lk)
             candidates.append((score, {
                 'id': it['id'], 'listing_key': lk, 'source': it['source'],
@@ -357,7 +363,7 @@ class FeedEngine:
                 'url': it['url'], 'photo': it['photo'],
                 'prospected': p_info is not None,
                 'board': p_info['board'] if p_info else 'Saved',
-                'quip': build_big_brother_quip(it),
+                'quip': advice.quip(it),
                 'similarity': round(sim, 3),
             }))
 
