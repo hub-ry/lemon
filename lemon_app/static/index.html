@@ -8,67 +8,82 @@
 </head>
 <body>
 
-<header class="topbar">
-  <button class="brand" data-action="set-view" data-view="explore">
+<nav class="rail" aria-label="Lemon">
+  <button class="brand" data-action="set-view" data-view="explore" aria-label="Lemon home" title="Lemon">
     <svg viewBox="0 0 54 48" aria-hidden="true">
       <path fill="#161513" d="M34 13Q24 -4 11 5Q18 16 34 13M34 14Q39 2 50 4Q48 13 34 14"/>
       <path fill="#efe84b" stroke="#161513" stroke-width="2.5" d="M5 35C5 22 19 11 34 13L43 11L45 17C50 30 34 45 16 43L7 45Z"/>
     </svg>
-    Lemon
   </button>
-
-  <nav class="nav-pills">
-    <button class="nav-btn active" data-view="explore">Explore</button>
-    <button class="nav-btn" data-view="peak" id="navPeak">Peak Outfits</button>
-    <button class="nav-btn" data-view="gems" id="navGems">Hidden Gems</button>
-    <button class="nav-btn" data-view="prospects" id="navProspects">Saved</button>
-    <button class="nav-btn" data-view="closet">Closet</button>
-    <span class="nav-sep"></span>
-    <button class="nav-btn muted" data-view="inspo">Inspo</button>
-    <button class="nav-btn muted" data-view="blind" id="navBlind">Blind Eval</button>
-    <button class="nav-btn muted" data-view="flagged" id="navFlagged">Flagged</button>
-    <a class="nav-btn muted" href="/architecture">Arch ↗</a>
-  </nav>
-
-  <div class="topbar-right">
-    <select id="maxPriceSel" title="Price cap" class="sub-select">
-      <option value="bands" selected>Smart bands</option>
-      <option value="">Any $</option>
-      <option value="40">&le; $40</option>
-      <option value="80">&le; $80</option>
-      <option value="150">&le; $150</option>
-      <option value="250">&le; $250</option>
-    </select>
-    <button type="button" class="lemon-toggle active" id="lemonToggleBtn" title="Toggle Lemon assistant & search">🍋 Lemon</button>
-    <form class="lemon-inline-search" id="prefaceForm">
-      <input type="search" id="prefaceInput" placeholder="Ask Lemon (/)..." autocomplete="off">
-      <button type="button" class="lens-upload-btn" id="lensUploadBtn" title="Reverse image search">📷</button>
-    </form>
+  <button class="nav-btn active" data-view="explore" aria-label="Explore" title="Explore" aria-current="page">
+    <svg viewBox="0 0 24 24"><path d="M3 10 12 2l9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>
+  </button>
+  <button class="nav-btn" data-view="inspo" aria-label="Inspiration" title="Inspiration">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></svg>
+  </button>
+  <button class="nav-btn" data-view="prospects" id="navProspects" aria-label="Saved" title="Saved">
+    <svg viewBox="0 0 24 24"><path d="M5 4q0-1.5 1.5-1.5h11Q19 2.5 19 4v17l-7-5-7 5Z"/></svg>
+  </button>
+  <button class="nav-btn" data-view="closet" aria-label="Closet" title="Closet">
+    <svg viewBox="0 0 24 24"><path d="M9.5 6a2.5 2.5 0 1 1 3.6 2.2Q12 8.8 12 10v1m0 0 9 6q2 2-1 2H4q-3 0-1-2Z"/></svg>
+  </button>
+  <button id="toolsBtn" popovertarget="tools" aria-label="More tools" title="More tools">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M7.5 12h.1m4.4 0h.1m4.4 0h.1" stroke-width="3"/></svg>
+  </button>
+</nav>
+<nav id="tools" class="popup" popover aria-label="More tools">
+  <button class="nav-btn" data-view="peak">Peak Outfits</button>
+  <button class="nav-btn" data-view="gems" id="navGems">Hidden Gems</button>
+  <button class="nav-btn" data-view="blind" id="navBlind">Blind Eval</button>
+  <button class="nav-btn" data-view="flagged" id="navFlagged">Flagged</button>
+  <a href="/architecture">Architecture ↗</a>
+</nav>
+<header class="topbar">
+  <form id="prefaceForm" role="search">
+    <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+    <input type="search" id="prefaceInput" aria-label="Search Lemon" placeholder="Search Lemon" autocomplete="off">
+    <button type="button" id="lensUploadBtn" title="Search by photo" aria-label="Search by photo">
+      <svg viewBox="0 0 24 24"><path d="M3 8V6q0-2 2-2h3l1-2h6l1 2h3q2 0 2 2v2M3 16v2q0 2 2 2h3m8 0h3q2 0 2-2v-2"/><circle cx="12" cy="12" r="4"/></svg>
+    </button>
     <input type="file" id="lensFileInput" accept="image/*" class="hidden">
-  </div>
+  </form>
+  <button id="filtersBtn" popovertarget="filters" aria-label="Filters" title="Filters">
+    <svg viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>
+  </button>
 </header>
-
-<div class="lens-strip hidden" id="lensStrip"></div>
-
-<div class="subbar" id="subbar">
-  <button class="chip active" data-preset="all">All</button>
+<section class="popup" id="filters" popover aria-label="Filters">
+  <label>Price
+    <select id="maxPriceSel">
+      <option value="bands" selected>By category</option>
+      <option value="">Any price</option>
+      <option value="40">Up to $40</option>
+      <option value="80">Up to $80</option>
+      <option value="150">Up to $150</option>
+      <option value="250">Up to $250</option>
+    </select>
+  </label>
+  <label>Inventory
+    <select id="cohortSel">
+      <option value="all">All inventory</option>
+      <option value="fresh">Fresh only</option>
+      <option value="archive">Archive</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="strictFit" checked> In my size</label>
+  <label><input type="checkbox" id="showNotes"> Show Big Brother notes</label>
+  <span id="feedMeta" aria-live="polite"></span>
+</section>
+<div class="subbar" id="subbar" aria-label="Categories">
+  <button class="chip active" data-preset="all" aria-pressed="true">All</button>
   <button class="chip" data-preset="outerwear">Outerwear</button>
   <button class="chip" data-preset="pants">Pants</button>
   <button class="chip" data-preset="knits">Knits</button>
   <button class="chip" data-preset="tops">Tops</button>
   <button class="chip" data-preset="accessories">Accessories</button>
   <span id="seedBadge"></span>
-  <select id="cohortSel" title="Inventory" class="sub-select">
-    <option value="all">All inventory</option>
-    <option value="fresh">Fresh only</option>
-    <option value="archive">Archive</option>
-  </select>
-  <label class="fit-toggle">
-    <input type="checkbox" id="strictFit" checked>
-    In-size
-  </label>
-  <span class="feed-meta" id="feedMeta"></span>
 </div>
+<div class="lens-strip hidden" id="lensStrip"></div>
+<div id="itemMenu" class="popup" popover></div>
 
 <main>
   <div id="view-explore" class="masonry"></div>

@@ -32,7 +32,14 @@ let PEAK_DATA = null;
 
 function setView(v) {
   VIEW = v;
-  document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+  document.getElementById('tools').hidePopover();
+  document.getElementById('toolsBtn').classList.toggle('selected', !!document.querySelector('#tools [data-view="' + v + '"]'));
+  document.querySelectorAll('.nav-btn[data-view]').forEach(b => {
+    b.classList.toggle('active', b.dataset.view === v);
+    if (b.dataset.view === v) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  window.scrollTo(0, 0);
   ['explore', 'peak', 'gems', 'blind', 'prospects', 'closet', 'inspo', 'flagged'].forEach(name => {
     document.getElementById('view-' + name).classList.toggle('hidden', name !== v);
   });
@@ -48,40 +55,70 @@ function setView(v) {
   else if (v === 'flagged') loadFlagged();
 }
 
+// Keep rank order across the first row as the photos load.
+const pinSizes = new ResizeObserver(entries => {
+  for (const {target, contentRect} of entries) {
+    if (contentRect.height) target.style.gridRowEnd = 'span ' + Math.ceil((contentRect.height + 16) / 4);
+  }
+});
+const pinChanges = new MutationObserver(records => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (!(node instanceof Element)) continue;
+      if (node.matches('.pin')) pinSizes.observe(node);
+      node.querySelectorAll('.pin').forEach(pin => pinSizes.observe(pin));
+    }
+    for (const node of record.removedNodes) {
+      if (!(node instanceof Element)) continue;
+      if (node.matches('.pin')) pinSizes.unobserve(node);
+      node.querySelectorAll('.pin').forEach(pin => pinSizes.unobserve(pin));
+    }
+  }
+});
+pinChanges.observe(document.body, {subtree: true, childList: true});
+
 function pinCardHtml(it) {
-  const dealHtml = it.deal && (it.deal.badge === 'STEAL' || it.deal.badge === 'GOOD')
-    ? `<span class="deal-tag" title="Median $${it.deal.median} (${it.deal.count} comps)">${it.deal.pct_diff}%</span>`
-    : '';
-  const quipHtml = it.quip
-    ? `<div class="pin-quip ${esc(it.quip.tone || 'info')}" title="${esc(it.quip.text)}">${esc(it.quip.text)}</div>`
-    : '';
+  const label = it.brand || it.source;
+  const quip = it.quip ? `<div class="pin-quip ${esc(it.quip.tone)}">${esc(it.quip.text)}</div>` : '';
   return `
-    <div class="pin ${it.prospected ? 'is-prospected' : ''}" data-id="${it.id}" data-key="${esc(it.listing_key)}">
-      <div class="pin-frame" data-action="open-snapshot" data-id="${it.id}" data-key="${esc(it.listing_key)}">
-        <img src="${it.photo}" loading="lazy" alt="">
-        <div class="pin-overlay">
-          <div class="pin-top" data-stop-prop="1">
-            <span></span>
-            <button class="prospect-btn ${it.prospected ? 'saved' : ''}" data-action="toggle-prospect" data-key="${esc(it.listing_key)}">
-              ${it.prospected ? 'Saved ✓' : 'Save'}
-            </button>
-          </div>
-          <div class="pin-bottom" data-stop-prop="1">
-            <span style="display:inline-flex;gap:4px;align-items:center">
-              <span class="price-tag">${fmtPrice(it.price)}</span>${dealHtml}
-            </span>
-            <button class="icon-btn" title="Hide" data-action="dismiss-pin" data-key="${esc(it.listing_key)}">×</button>
-          </div>
-        </div>
+    <div class="pin ${it.prospected ? 'is-prospected' : ''}" data-id="${it.id}" data-key="${esc(it.listing_key)}" data-category="${esc(it.category)}" data-price="${it.price}">
+      <div class="pin-frame">
+        <button class="pin-open" data-action="open-snapshot" data-id="${it.id}" data-key="${esc(it.listing_key)}">
+          <img src="${it.photo}" loading="lazy" alt="${esc(it.title || label)}">
+        </button>
+        <button class="prospect-btn ${it.prospected ? 'saved' : ''}" data-action="toggle-prospect" data-key="${esc(it.listing_key)}">
+          ${it.prospected ? 'Saved ✓' : 'Save'}
+        </button>
       </div>
       <div class="pin-foot">
-        <div class="pin-caption" title="${esc(it.title)}"><strong>${esc(it.brand || it.source)}</strong> · ${esc(it.size || it.category)}</div>
+        <div class="pin-caption" title="${esc(it.title)}"><strong>${fmtPrice(it.price)}</strong> · ${esc(it.size || '?')} <span>· ${esc(label)}</span></div>
+        <button class="pin-more" aria-label="Options for ${esc(label)}" data-action="options">•••</button>
       </div>
-      ${quipHtml}
+      ${quip}
     </div>`;
 }
 
+const itemMenu = document.getElementById('itemMenu');
+function openOptions(btn) {
+  const pin = btn.closest('.pin');
+  const key = esc(pin.dataset.key);
+  const saved = pin.classList.contains('is-prospected');
+  const note = pin.querySelector('.pin-quip')?.textContent;
+  pin.append(itemMenu);
+  itemMenu.innerHTML = `
+    ${note ? `<p>${esc(note)}</p>` : ''}
+    <button class="${saved ? 'saved' : ''}" data-action="toggle-prospect" data-key="${key}">${saved ? 'Remove from Saved' : 'Save'}</button>
+    <button data-action="dismiss-pin" data-key="${key}">Hide listing</button>`;
+  itemMenu.showPopover({source: btn});
+  const r = btn.getBoundingClientRect();
+  itemMenu.style.left = Math.max(8, r.right - itemMenu.offsetWidth) + 'px';
+  itemMenu.style.top = (r.bottom + itemMenu.offsetHeight + 8 < innerHeight ? r.bottom : r.top - itemMenu.offsetHeight) + 'px';
+  itemMenu.querySelector('button').focus({preventScroll: true});
+}
+
+let feedRequest = 0;
 async function loadFeed() {
+  const request = ++feedRequest;
   const q = document.getElementById('prefaceInput').value.trim();
   const maxP = document.getElementById('maxPriceSel').value;
   const strict = document.getElementById('strictFit').checked ? '1' : '0';
@@ -90,9 +127,11 @@ async function loadFeed() {
   if (SEED_ID !== null) params.set('seed_id', String(SEED_ID));
   if (INSPO_ID) params.set('inspo_id', INSPO_ID);
   if (LENS_ID) params.set('lens_id', LENS_ID);
+  document.getElementById('filtersBtn').classList.toggle('filtered', maxP !== 'bands' || strict === '0' || cohort !== 'all');
   const data = await api('/api/feed?' + params);
+  if (request !== feedRequest) return;
   LAST_FEED_IDS = (data.items || []).slice(0, 24).map(it => it.id);
-  document.getElementById('navProspects').textContent = data.prospect_count ? `Saved (${data.prospect_count})` : 'Saved';
+  document.getElementById('navProspects').title = data.prospect_count ? `Saved (${data.prospect_count})` : 'Saved';
   document.getElementById('navGems').textContent = data.gems_count ? `Hidden Gems (${data.gems_count})` : 'Hidden Gems';
   document.getElementById('navFlagged').textContent = data.flagged_count ? `Flagged (${data.flagged_count})` : 'Flagged';
   document.getElementById('navBlind').textContent = data.fresh_count ? `Blind Eval (${data.fresh_count})` : 'Blind Eval';
@@ -104,7 +143,7 @@ async function loadFeed() {
   const el = document.getElementById('view-explore');
   el.innerHTML = data.items.length
     ? data.items.map(pinCardHtml).join('')
-    : '<p style="color:var(--muted);padding:24px 0">No matches. Try Any $ or clear filters.</p>';
+    : '<p style="color:var(--muted);padding:24px 0">No matches. Try clearing your filters.</p>';
 }
 
 async function loadPeakOutfits(forceRegen = false) {
@@ -239,27 +278,31 @@ function findByInspo(inspoId) {
 }
 
 async function toggleProspect(btn, key) {
-  const pin = btn.closest('.pin');
   const isSaved = btn.classList.contains('saved');
   if (isSaved) {
     await api('/api/unprospect', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ listing_key: key }) });
-    btn.classList.remove('saved');
-    btn.textContent = 'Save';
-    if (pin) pin.classList.remove('is-prospected');
   } else {
     await api('/api/prospect', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ listing_key: key, board: 'Saved' }) });
-    btn.classList.add('saved');
-    btn.textContent = 'Saved ✓';
-    if (pin) pin.classList.add('is-prospected');
   }
+  document.querySelectorAll('[data-action="toggle-prospect"]').forEach(button => {
+    if (button.dataset.key !== key) return;
+    button.classList.toggle('saved', !isSaved);
+    button.textContent = isSaved ? 'Save' : 'Saved ✓';
+    button.closest('.pin')?.classList.toggle('is-prospected', !isSaved);
+  });
   const c = await api('/api/closet');
   CLOSET_DATA = c;
-  document.getElementById('navProspects').textContent = c.prospects.length ? `Saved (${c.prospects.length})` : 'Saved';
+  if (VIEW === 'prospects') renderProspects();
+  document.getElementById('navProspects').title = c.prospects.length ? `Saved (${c.prospects.length})` : 'Saved';
 }
 
 async function dismissPin(btn, key) {
   await api('/api/dismiss', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ listing_key: key }) });
-  btn.closest('.pin')?.remove();
+  document.querySelectorAll('.pin').forEach(pin => {
+    if (pin.dataset.key === key) pin.remove();
+  });
+  CLOSET_DATA = null;
+  if (VIEW === 'prospects') loadProspects();
 }
 
 /* Pinterest-style Pin Detail + Live Click Feedback + "More Like This" Board */
@@ -525,7 +568,7 @@ async function loadInspo() {
   CLOSET_DATA = data;
   document.getElementById('view-inspo').innerHTML = data.inspo.map(ins => `
     <div class="pin">
-      <div class="pin-frame" data-action="find-inspo" data-inspo-id="${esc(ins.id)}" title="Find similar listings & brands"><img src="${ins.photo}" loading="lazy" alt=""></div>
+      <button class="pin-open pin-frame" data-action="find-inspo" data-inspo-id="${esc(ins.id)}" title="Find similar listings & brands"><img src="${ins.photo}" loading="lazy" alt="${esc(ins.label)}"></button>
       <div class="pin-foot"><div class="pin-caption">${esc(ins.label)}</div></div>
     </div>`).join('');
 }
@@ -696,7 +739,7 @@ document.getElementById('lensFileInput').addEventListener('change', async e => {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
   const btn = document.getElementById('lensUploadBtn');
-  btn.textContent = '...';
+  btn.setAttribute('aria-busy', 'true');
   btn.disabled = true;
   const reader = new FileReader();
   reader.onload = async () => {
@@ -705,7 +748,7 @@ document.getElementById('lensFileInput').addEventListener('change', async e => {
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ image: reader.result, label: file.name.replace(/\.[^.]+$/, '') }),
     });
-    btn.textContent = '📷 Lens';
+    btn.removeAttribute('aria-busy');
     btn.disabled = false;
     e.target.value = '';
     if (res.ok && res.lens_id) {
@@ -719,6 +762,9 @@ document.getElementById('lensFileInput').addEventListener('change', async e => {
   reader.readAsDataURL(file);
 });
 
+document.getElementById('prefaceInput').addEventListener('search', e => {
+  if (!e.target.value && VIEW === 'explore') loadFeed();
+});
 document.getElementById('prefaceForm').addEventListener('submit', async e => {
   e.preventDefault();
   const preface = document.getElementById('prefaceInput').value.trim();
@@ -737,6 +783,7 @@ document.querySelectorAll('.subbar .chip').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.subbar .chip').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
+    document.querySelectorAll('[data-preset]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
     CATEGORY = btn.dataset.preset === 'all' ? '' : btn.dataset.preset;
     SEED_ID = null;
     loadFeed();
@@ -747,22 +794,12 @@ document.getElementById('snapModal').addEventListener('click', e => {
   if (e.target === e.currentTarget) e.currentTarget.close();
 });
 
-/* Toggleable Lemon Assistant (search + quiet inline card quips, zero cursor-chasing) */
-const lemonForm = document.getElementById('prefaceForm');
-const lemonToggleBtn = document.getElementById('lemonToggleBtn');
-let LEMON_ON = true;
-
-function setLemonEnabled(on) {
-  LEMON_ON = on;
-  lemonToggleBtn.classList.toggle('active', on);
-  lemonForm.classList.toggle('hidden', !on);
-  document.body.classList.toggle('lemon-off', !on);
-}
-
-lemonToggleBtn.addEventListener('click', () => setLemonEnabled(!LEMON_ON));
+document.getElementById('showNotes').addEventListener('change', e => {
+  document.body.classList.toggle('show-notes', e.target.checked);
+});
 
 document.addEventListener('keydown', e => {
-  if (!LEMON_ON) return;
+  if (document.getElementById('snapModal').open) return;
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target || {}).tagName)) return;
   if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
     e.preventDefault();
@@ -771,10 +808,12 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('click', e => {
-  const target = e.target.closest('[data-action], [data-stop-prop]');
-  if (!target || target.hasAttribute('data-stop-prop')) return;
+  const target = e.target.closest('[data-action]');
+  if (!target) return;
   const action = target.dataset.action;
-  if (action === 'set-view') setView(target.dataset.view);
+  if (itemMenu.contains(target)) itemMenu.hidePopover();
+  if (action === 'options') openOptions(target);
+  else if (action === 'set-view') setView(target.dataset.view);
   else if (action === 'render-mannequin') renderMannequinNow(target.dataset.backend || '');
   else if (action === 'open-snapshot') openSnapshot(Number(target.dataset.id), target.dataset.key || '');
   else if (action === 'toggle-prospect') toggleProspect(target, target.dataset.key || '');
