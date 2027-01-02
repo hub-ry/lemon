@@ -1,13 +1,19 @@
 """Offline SigLIP + MODA visual encoder and fashn-human-parser garment cutout for Lemon Lens."""
+import logging
 import threading
 from io import BytesIO
-from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageChops, ImageOps
 from sklearn.preprocessing import normalize
 
 from lemon_app.config import OUT
+from lemon_app.model_cache import (
+    SIGLIP_REPO,
+    ModelCacheError,
+    cached_weights,
+    offline_model,
+)
 
 INSPO_VEC_CACHE = OUT / 'inspo_vecs.npz'
 
@@ -49,18 +55,16 @@ def _load_models():
     with _LOCK:
         if _MODELS is not None:
             return _MODELS
+        from lemon_app.vision_weights import MODA_REPO, convert
+
+        siglip_path = cached_weights(SIGLIP_REPO)
+        moda_path = cached_weights(MODA_REPO)
+
         import torch
-        from huggingface_hub import hf_hub_download
         from safetensors.torch import load_file
         from transformers import SiglipVisionConfig, SiglipVisionModel
 
-        from lemon_app.vision_weights import MODA_REPO, convert
-
         device = 'mps' if torch.backends.mps.is_available() else 'cpu'
-        siglip_path = next(
-            Path.home().glob('.cache/huggingface/hub/models--timm--ViT-B-16-SigLIP/snapshots/*/open_clip_model.safetensors')
-        )
-        moda_path = hf_hub_download(repo_id=MODA_REPO, filename='open_clip_model.safetensors', local_files_only=True)
 
         def build(weights_path):
             m = SiglipVisionModel(SiglipVisionConfig()).vision_model.eval()
@@ -81,9 +85,11 @@ def _load_parser():
         import torch
         from transformers import SegformerForSemanticSegmentation
 
-        snap = next(Path.home().glob('.cache/huggingface/hub/models--fashn-ai--fashn-human-parser/snapshots/*'))
+        repo = 'fashn-ai/fashn-human-parser'
         device = 'mps' if torch.backends.mps.is_available() else 'cpu'
-        model = SegformerForSemanticSegmentation.from_pretrained(str(snap), local_files_only=True).eval().to(device)
+        with offline_model(repo):
+            model = SegformerForSemanticSegmentation.from_pretrained(repo, local_files_only=True)
+        model = model.eval().to(device)
         _PARSER = (device, model)
         return _PARSER
 
@@ -148,9 +154,8 @@ def segment_garment(pil_img, slot='auto', bg_rgb=(235, 233, 228)):
 
 
 def _encode_pil_batch(pil_images):
-    import torch
-
     device, siglip_model, moda_model = _load_models()
+    import torch
     arr = np.stack([
         ImageOps.exif_transpose(im).convert('RGB').resize((224, 224), Image.Resampling.BICUBIC)
         for im in pil_images
@@ -177,7 +182,9 @@ def encode_lens_views(raw_bytes, slot='auto'):
         views.append(image.crop(box))
     try:
         crop, meta = segment_garment(image, slot=slot)
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, ModelCacheError):
+            logging.getLogger(__name__).warning("%s", exc)
         crop, meta = None, {'segmented': False, 'slot': None, 'available_slots': []}
     if meta['segmented']:
         views.append(crop)
@@ -191,7 +198,9 @@ def encode_image_bytes(raw_bytes, segment=True, slot='auto'):
         return _encode_pil_batch([im])[0], None, {'segmented': False, 'slot': None, 'available_slots': []}
     try:
         cutout_im, seg_meta = segment_garment(im, slot=slot)
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, ModelCacheError):
+            logging.getLogger(__name__).warning("%s", exc)
         return _encode_pil_batch([im])[0], None, {'segmented': False, 'slot': None, 'available_slots': []}
     vec = _encode_pil_batch([cutout_im])[0]
     return vec, cutout_im if seg_meta['segmented'] else None, seg_meta

@@ -6,11 +6,14 @@ import torch
 from extract import OUT
 from transformers import AutoModel, AutoTokenizer
 
+from lemon_app.model_cache import offline_model
+
 if __name__ == '__main__':
     torch.set_num_threads(3)
     name = 'sentence-transformers/all-MiniLM-L6-v2'
-    tokenize = AutoTokenizer.from_pretrained(name, local_files_only=True)
-    model = AutoModel.from_pretrained(name, local_files_only=True).eval()
+    with offline_model(name):
+        tokenize = AutoTokenizer.from_pretrained(name, local_files_only=True)
+        model = AutoModel.from_pretrained(name, local_files_only=True).eval()
     rows = json.loads(str(np.load(OUT/'photos.npz')['rows']))
     features = []
     with torch.inference_mode():

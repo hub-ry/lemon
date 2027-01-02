@@ -3,13 +3,11 @@ import concurrent.futures
 import json
 import sys
 import time
-from pathlib import Path
 
 import numpy as np
 import torch
 from benchmark_moda import eval_scores
 from extract import OUT
-from huggingface_hub import hf_hub_download
 from PIL import Image, ImageOps
 from policy import fit
 from rembg import new_session, remove
@@ -20,6 +18,7 @@ from threadpoolctl import threadpool_limits
 from transformers import SiglipVisionConfig, SiglipVisionModel
 
 from lemon_app.cohort_metrics import bootstrap_delta
+from lemon_app.model_cache import SIGLIP_REPO, cached_weights  # noqa: E402
 from lemon_app.vision_weights import MODA_REPO, convert
 
 SIGLIP_NOBG = OUT / 'siglip_nobg.npz'
@@ -45,10 +44,8 @@ def encode_stripped(rows):
     t0 = time.perf_counter()
     session = new_session('u2netp')
     device = 'mps' if torch.backends.mps.is_available() else 'cpu'
-    siglip_path = next(
-        Path.home().glob('.cache/huggingface/hub/models--timm--ViT-B-16-SigLIP/snapshots/*/open_clip_model.safetensors')
-    )
-    moda_path = hf_hub_download(repo_id=MODA_REPO, filename='open_clip_model.safetensors', local_files_only=True)
+    siglip_path = cached_weights(SIGLIP_REPO)
+    moda_path = cached_weights(MODA_REPO)
 
     def load_vit(wpath):
         m = SiglipVisionModel(SiglipVisionConfig()).vision_model.eval()

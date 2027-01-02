@@ -15,12 +15,13 @@ else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from extract import OUT
 
+from lemon_app.model_cache import SIGLIP_REPO, cached_weights  # noqa: E402
 from lemon_app.vision_weights import convert  # noqa: E402
 
 
 def embeddings(rows):
     torch.set_num_threads(5)
-    path = next(Path.home().glob('.cache/huggingface/hub/models--timm--ViT-B-16-SigLIP/snapshots/*/open_clip_model.safetensors'))
+    path = cached_weights(SIGLIP_REPO)
     model = SiglipVisionModel(SiglipVisionConfig()).vision_model.eval()
     model.load_state_dict(convert(load_file(path)))
     outputs = []

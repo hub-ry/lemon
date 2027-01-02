@@ -29,6 +29,7 @@ from lemon_app import cohort_metrics  # noqa: E402
 from lemon_app.config import COHORT_IMAGES, OUT  # noqa: E402
 from lemon_app.discovery_ops import effective_max_price, infer_category, normalize_size  # noqa: E402
 from lemon_app.filters import deterministic_reject_reason, fit  # noqa: E402
+from lemon_app.model_cache import SIGLIP_REPO, cached_weights  # noqa: E402
 from lemon_app.vision_weights import MODA_REPO
 
 COHORTS_DIR = OUT / 'cohorts'
@@ -199,15 +200,14 @@ def _encode_vit_model(rows, state_dict, batch_size=32, label='model', strip_bg=F
 
 
 def encode_both_encoders(rows, strip_bg=False):
-    from huggingface_hub import hf_hub_download
     from safetensors.torch import load_file
 
     from lemon_app.vision_weights import convert
 
-    siglip_path = next(Path.home().glob('.cache/huggingface/hub/models--timm--ViT-B-16-SigLIP/snapshots/*/open_clip_model.safetensors'))
+    siglip_path = cached_weights(SIGLIP_REPO)
     siglip_x = _encode_vit_model(rows, convert(load_file(siglip_path)), label='siglip', strip_bg=strip_bg)
 
-    moda_path = hf_hub_download(repo_id=MODA_REPO, filename='open_clip_model.safetensors', local_files_only=True)
+    moda_path = cached_weights(MODA_REPO)
     moda_x = _encode_vit_model(rows, convert(load_file(moda_path)), label='moda', strip_bg=strip_bg)
     return siglip_x, moda_x
 
