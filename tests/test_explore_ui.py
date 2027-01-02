@@ -232,3 +232,33 @@ def test_only_completed_unsaved_listing_sends_pass(demo_client):
         page.locator('#snapModal').wait_for(state='hidden')
         assert len(events) == 1
         browser.close()
+
+
+def test_request_history_and_invalid_photo(demo_client):
+    with playwright.sync_playwright() as pw:
+        if not Path(pw.chromium.executable_path).exists():
+            pytest.skip('Install Playwright Chromium for UI checks')
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={'width': 390, 'height': 820})
+        page.set_default_timeout(3000)
+        page.goto(demo_client.base)
+        field = page.get_by_label('Request a piece')
+        assert field.evaluate("""el => {
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.font = getComputedStyle(el).font;
+            return ctx.measureText(el.placeholder).width <= el.clientWidth - 18;
+        }""")
+        field.fill('yellow Gucci sweatshirt')
+        field.press('Enter')
+        page.get_by_text('Queued for Grokbot', exact=False).first.wait_for()
+        page.locator('#view-explore .pin[data-category="knits"]').first.wait_for()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.reload()
+        page.get_by_role('button', name='Request history').click()
+        page.get_by_text('yellow Gucci sweatshirt', exact=False).first.click()
+        page.locator('#view-explore .pin[data-category="knits"]').first.wait_for()
+        assert len(demo_client.get('/api/requests')['requests']) == 1
+        page.locator('#lensFileInput').set_input_files({'name': 'broken.jpg', 'mimeType': 'image/jpeg', 'buffer': b'bad'})
+        page.get_by_text('Couldn’t match that photo', exact=False).wait_for()
+        assert page.locator('#lensUploadBtn').is_enabled()
+        browser.close()

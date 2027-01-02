@@ -173,6 +173,10 @@ async function loadFeed() {
   const strict = document.getElementById('strictFit').checked ? '1' : '0';
   const cohort = document.getElementById('cohortSel').value;
   const params = new URLSearchParams({ q, category: CATEGORY, max_price: maxP, strict_fit: strict, cohort });
+  if (activeRequest && activeRequest.text === q && !LENS_ID && !INSPO_ID) {
+    params.delete('q');
+    params.set('request_id', activeRequest.id);
+  }
   if (SEED_ID !== null) params.set('seed_id', String(SEED_ID));
   if (INSPO_ID) params.set('inspo_id', INSPO_ID);
   if (LENS_ID) params.set('lens_id', LENS_ID);
@@ -181,7 +185,7 @@ async function loadFeed() {
   if (request !== feedRequest) return;
   searchCategory = data.parsed_nudge.category || '';
   highlightCategory(searchCategory || CATEGORY);
-  LAST_FEED_IDS = (data.items || []).map(it => it.id);
+  LAST_FEED_IDS = [...data.items, ...data.similar].map(it => it.id);
   document.getElementById('navProspects').title = data.prospect_count ? `Prospects (${data.prospect_count})` : 'Prospects';
   document.getElementById('navGems').textContent = data.gems_count ? `Hidden Gems (${data.gems_count})` : 'Hidden Gems';
   document.getElementById('navFlagged').textContent = data.flagged_count ? `Flagged (${data.flagged_count})` : 'Flagged';
@@ -192,6 +196,11 @@ async function loadFeed() {
     : '';
   renderLensStrip(data);
   const el = document.getElementById('view-explore');
+  el.classList.toggle('masonry', !data.request);
+  if (data.request) {
+    el.innerHTML = requestResults(data);
+    return;
+  }
   el.innerHTML = data.items.length
     ? data.items.map(pinCardHtml).join('')
     : '<p style="color:var(--muted);padding:24px 0">No matches. Try clearing your filters.</p>';
@@ -360,7 +369,7 @@ function renderLensStrip(data) {
   if (data.lens_crop_url) {
     parts.push(`<img src="${data.lens_crop_url}" alt="Cutout" title="Isolated garment cutout" style="width:30px;height:36px;object-fit:contain;background:#ebe9e4;border:1px solid var(--rule);border-radius:2px">`);
   }
-  const chips = (data.parsed_nudge && data.parsed_nudge.chips) || [];
+  const chips = data.request ? [] : (data.parsed_nudge && data.parsed_nudge.chips) || [];
   if (chips.length) {
     parts.push('<span style="font:11px var(--mono);color:var(--muted);text-transform:uppercase">Nudge</span>');
     chips.forEach(c => parts.push(`<span class="brand-pill">${esc(c.label)}</span>`));
@@ -386,6 +395,7 @@ function renderLensStrip(data) {
 
 function filterBrand(brand) {
   document.getElementById('snapModal')?.close();
+  activeRequest = null;
   document.getElementById('prefaceInput').value = brand;
   SEED_ID = null;
   INSPO_ID = '';
@@ -1017,18 +1027,89 @@ document.getElementById('lensFileInput').addEventListener('change', async e => {
   }
 });
 
-document.getElementById('prefaceInput').addEventListener('search', e => {
-  if (!e.target.value && VIEW === 'explore') loadFeed();
+const requestField = document.getElementById('prefaceInput');
+const requestHistory = document.getElementById('requestHistory');
+let activeRequest = null;
+const compactBar = matchMedia('(max-width: 510px)');
+function sizeRequestHint() {
+  requestField.placeholder = compactBar.matches ? 'Request or link' : 'Request a piece or paste a link';
+}
+compactBar.addEventListener('change', sizeRequestHint);
+sizeRequestHint();
+
+function showRequest(entry) {
+  activeRequest = entry;
+  requestField.value = entry?.text || '';
+  document.getElementById('lensStatus').textContent = '';
+  CATEGORY = LENS_ID = INSPO_ID = '';
+  SEED_ID = null;
+  setView('explore');
+}
+
+function requestResults(data) {
+  const {request, items, similar} = data;
+  const statuses = {queued: 'Queued for Grokbot', partial: 'Some markets unavailable', complete: 'Hunt complete'};
+  const links = request.matches.map(m =>
+    `<li><strong>${m.match === 'exact' ? 'Exact' : 'Similar'}</strong> · <a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(m.title)} ↗</a></li>`
+  ).join('');
+  const exact = request.kind === 'link' ? 'Same link' : 'Matching your request';
+  const grid = rows => `<div class="masonry">${rows.map(pinCardHtml).join('')}</div>`;
+  return `<div class="request-status" role="status">
+      <span>${statuses[request.status]}${!links && request.status !== 'queued' ? ' · No new finds' : ''}</span>
+      <button class="chip" data-action="clear-request">Clear ×</button>
+    </div>
+    ${links ? `<h3>Marketplace finds</h3><ul class="market-finds">${links}</ul>` : ''}
+    ${items.length ? `<h3>${exact}</h3>${grid(items)}` : '<p>No exact matches in Lemon.</p>'}
+    ${similar.length ? `<h3>Similar pieces</h3>${grid(similar)}` : ''}`;
+}
+
+document.getElementById('historyBtn').addEventListener('click', async () => {
+  requestHistory.textContent = 'Loading…';
+  try {
+    const {requests} = await api('/api/requests');
+    requestHistory.replaceChildren();
+    if (!requests.length) requestHistory.textContent = 'No requests yet.';
+    requests.forEach(entry => {
+      const button = document.createElement('button');
+      button.textContent = entry.text;
+      const status = document.createElement('small');
+      status.textContent = entry.status + ' · ' + new Date(entry.created_at).toLocaleDateString();
+      button.append(status);
+      button.onclick = () => {
+        requestHistory.hidePopover();
+        showRequest(entry);
+      };
+      requestHistory.append(button);
+    });
+  } catch {
+    requestHistory.textContent = 'Couldn’t load requests.';
+  }
+});
+
+requestField.addEventListener('input', () => {
+  if (!requestField.value && VIEW === 'explore') {
+    activeRequest = null;
+    loadFeed();
+  }
 });
 document.getElementById('prefaceForm').addEventListener('submit', async e => {
   e.preventDefault();
-  const preface = document.getElementById('prefaceInput').value.trim();
-  const maxP = document.getElementById('maxPriceSel').value;
-  if (preface) {
-    api('/api/session', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ preface, category: CATEGORY, max_price: maxP && maxP !== 'bands' ? Number(maxP) : null }) });
+  const text = requestField.value.trim();
+  if (!text) return showRequest(null);
+  const submit = document.getElementById('requestSubmit');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  try {
+    const entry = await api('/api/requests', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({text}),
+    });
+    if (entry.error) throw Error(entry.error);
+    if (requestField.value.trim() === text) showRequest(entry);
+  } catch (err) {
+    document.getElementById('lensStatus').textContent = err.message || 'Couldn’t queue your request.';
+  } finally {
+    submit.disabled = false;
   }
-  if (VIEW !== 'explore') setView('explore');
-  else loadFeed();
 });
 
 document.getElementById('maxPriceSel').addEventListener('change', () => { if (VIEW === 'explore') loadFeed(); else if (VIEW === 'gems') loadGems(); });
@@ -1075,6 +1156,7 @@ document.addEventListener('click', e => {
   else if (action === 'open-snapshot') openSnapshot(Number(target.dataset.id), target.dataset.key || '');
   else if (action === 'toggle-prospect') toggleProspect(target, target.dataset.key || '');
   else if (action === 'dismiss-pin') dismissPin(target, target.dataset.key || '');
+  else if (action === 'clear-request') showRequest(null);
   else if (action === 'clear-lens') clearLens();
   else if (action === 'clear-nudge') { document.getElementById('prefaceInput').value = ''; loadFeed(); }
   else if (action === 'filter-brand') filterBrand(target.dataset.brand || '');

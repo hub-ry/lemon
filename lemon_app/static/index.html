@@ -43,10 +43,15 @@
 </nav>
 <header class="topbar">
   <form id="prefaceForm" role="search">
-    <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
-    <input type="search" id="prefaceInput" aria-label="Search Lemon" placeholder="Search Lemon" autocomplete="off">
+    <button id="historyBtn" type="button" popovertarget="requestHistory" title="Request history" aria-label="Request history">
+      <svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v5l3 2"/></svg>
+    </button>
+    <input type="search" id="prefaceInput" aria-label="Request a piece" placeholder="Request a piece or paste a link" maxlength="4096" autocomplete="off">
     <button type="button" id="lensUploadBtn" title="Search by photo" aria-label="Search by photo">
       <svg viewBox="0 0 24 24"><path d="M3 8V6q0-2 2-2h3l1-2h6l1 2h3q2 0 2 2v2M3 16v2q0 2 2 2h3m8 0h3q2 0 2-2v-2"/><circle cx="12" cy="12" r="4"/></svg>
+    </button>
+    <button id="requestSubmit" type="submit" title="Submit request" aria-label="Submit request">
+      <svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
     </button>
     <input type="file" id="lensFileInput" accept="image/*" class="hidden">
   </form>
@@ -54,6 +59,7 @@
     <svg viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>
   </button>
 </header>
+<div id="requestHistory" class="popup" popover aria-label="Your requests"></div>
 <section class="popup" id="filters" popover aria-label="Filters">
   <label>Price
     <select id="maxPriceSel">
