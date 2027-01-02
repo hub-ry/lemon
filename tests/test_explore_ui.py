@@ -28,6 +28,8 @@ def test_explore_layout_and_actions(demo_client, width):
             pins.first.hover()
             button = pins.first.locator('.prospect-btn')
             assert button.evaluate("el => getComputedStyle(el).backgroundColor.startsWith('rgba(')")
+            button.hover()
+            assert button.evaluate("el => getComputedStyle(el).backgroundColor.startsWith('rgb(')")
 
         page.locator('#filtersBtn').click()
         page.locator('#maxPriceSel').select_option('80')
