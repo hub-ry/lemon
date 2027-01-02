@@ -26,14 +26,15 @@ def check_listing_url(url, timeout_s=4.0):
     try:
         with urllib.request.urlopen(req, timeout=timeout_s, context=SSL_CTX) as resp:
             if resp.status in (404, 410):
-                return 'sold', f'http_{resp.status}'
+                return ('unknown' if resp.status == 404 else 'sold'), f'http_{resp.status}'
             # Read only the first 64 KB to keep latency low.
             chunk = resp.read(65536).decode('utf-8', errors='ignore')
             if _SOLD_RE.search(chunk):
                 return 'sold', 'sold_marker'
             return 'active', f'http_{resp.status}'
     except urllib.error.HTTPError as exc:
-        if exc.code in (404, 410):
+        exc.close()
+        if exc.code == 410:
             return 'sold', f'http_{exc.code}'
         return 'unknown', f'http_{exc.code}'
     except Exception as exc:

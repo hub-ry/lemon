@@ -178,7 +178,7 @@ def test_sold_items_hidden_from_explore_and_scrape_plan_builds(tmp_path):
     from discovery_lab.scrape_plan import build_scrape_plan
 
     app = LemonApp(demo=True, db_path=tmp_path / 'sold.sqlite', demo_dir=tmp_path / 'imgs')
-    app.store.set_listing_status('demo:1', 'sold', 'http_404')
+    app.store.set_listing_status('demo:1', 'sold', 'sold_marker')
     feed = app.feed.query_feed(price_mode='bands')
     assert all(it['listing_key'] != 'demo:1' for it in feed['items'])
     assert feed['sold_hidden'] == 1

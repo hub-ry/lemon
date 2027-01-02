@@ -99,6 +99,11 @@ class ProspectStore:
                     checked_at TEXT NOT NULL
                 )
             """)
+            # Earlier sweeps treated HTTP 404 responses as confirmed sales.
+            db.execute("""
+                UPDATE listing_status SET status = 'unknown'
+                WHERE status = 'sold' AND detail = 'http_404'
+            """)
             if db.execute('SELECT count(*) FROM threads').fetchone()[0] == 0:
                 now = utc_now()
                 for t in DEFAULT_THREADS:

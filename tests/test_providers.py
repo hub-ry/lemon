@@ -46,6 +46,8 @@ class FakeUpstream:
 
 
 class _Resp(io.BytesIO):
+    status = 200
+
     def __enter__(self):
         return self
 
@@ -360,3 +362,47 @@ def test_multi_item_fit_uses_correct_image_and_no_invented_measurements(demo_cli
     prompt = upstream.calls[-1][2]['contents'][0]['parts'][-1]['text']
     assert 'Image 1' in prompt and '2.54 cm shorter' in prompt and '56 cm' in prompt
     assert 'Image 2' in prompt and 'inseam unknown' in prompt and 'clean break' not in prompt
+
+
+def test_sweep_requires_sale_evidence(demo_client, upstream):
+    catalog = demo_client.app.catalog
+    catalog.demo = False
+    cases = {
+        'demo:1': (404, b'', 'unknown'),
+        'demo:3': (200, b'{"is_sold":true}', 'sold'),
+        'demo:4': (200, b'{"is_sold":false}', 'active'),
+        'demo:5': (None, b'', 'unknown'),
+        'demo:7': (403, b'', 'unknown'),
+    }
+    for key, (code, body, _) in cases.items():
+        url = 'https://store.test/' + key
+        catalog.by_key[key]['url'] = url
+        demo_client.post('/api/prospect', {'listing_key': key})
+        if code is None:
+            upstream.handlers[url] = lambda *_: urllib.error.URLError('offline')
+        elif code == 200:
+            upstream.handlers[url] = lambda *_args, body=body: body
+        else:
+            upstream.handlers[url] = lambda url, _, code=code: urllib.error.HTTPError(url, code, '', {}, None)
+
+    before = {row['listing_key'] for row in demo_client.get('/api/feed?max_price=bands')['items']}
+    assert {'demo:1', 'demo:3', 'demo:5'} <= before
+    sweep = demo_client.post('/api/liveness/sweep', {})
+    assert {k: v['status'] for k, v in sweep['results'].items()} == {k: v[2] for k, v in cases.items()}
+    assert sweep['sold'] == 1
+    feed = demo_client.get('/api/feed?max_price=bands')
+    keys = {row['listing_key'] for row in feed['items']}
+    assert keys == before - {'demo:3'}
+
+
+def test_startup_repairs_only_legacy_http_sales(demo_client):
+    from lemon_app.storage import ProspectStore
+
+    store = demo_client.app.store
+    for key, reason in [('demo:1', 'http_404'), ('demo:3', 'sold_marker')]:
+        store.set_listing_status(key, 'sold', reason)
+    ProspectStore(store.db_path)
+    feed = demo_client.get('/api/feed?max_price=bands')
+    assert feed['sold_hidden'] == 1
+    assert store.get_listing_status('demo:1')['status'] == 'unknown'
+    assert store.get_listing_status('demo:3')['status'] == 'sold'
