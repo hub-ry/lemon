@@ -174,3 +174,18 @@ def test_jacket_asks_for_missing_dimensions_and_hides_known_misfit(demo_client):
     assert 'demo:1' not in keys(demo_client.get('/api/feed'))
     item.update(size='L', tag_size='XS')
     assert 'conflict' in demo_client.post('/api/snapshot/0', {'check_live': False})['item']['fit_check']['reason']
+
+
+def test_unsaved_view_demotes_only_after_review_and_save_clears_it(demo_client):
+    url = '/api/feed?category=pants'
+    key = 'demo:2'
+    demo_client.app.catalog.by_key['demo:8']['taste_score'] = 1.09
+    assert keys(demo_client.get(url))[0] == key
+    demo_client.post('/api/click', {'listing_key': key, 'outcome': 'unsaved'})
+    after = keys(demo_client.get(url))
+    assert key in after and after[0] != key
+    demo_client.post('/api/prospect', {'listing_key': key})
+    demo_client.post('/api/click', {'listing_key': key, 'outcome': 'unsaved'})
+    assert keys(demo_client.get(url))[0] == key
+    demo_client.post('/api/unprospect', {'listing_key': key})
+    assert keys(demo_client.get(url))[0] == key

@@ -87,6 +87,8 @@ class ProspectStore:
                     clicked_at TEXT NOT NULL
                 )
             """)
+            if not any(row[1] == 'unsaved' for row in db.execute('PRAGMA table_info(click_events)')):
+                db.execute('ALTER TABLE click_events ADD COLUMN unsaved INTEGER NOT NULL DEFAULT 0')
             db.execute("""
                 CREATE TABLE IF NOT EXISTS listing_status (
                     listing_key TEXT PRIMARY KEY,
@@ -221,6 +223,7 @@ class ProspectStore:
                 (listing_key, board, note, utc_now()),
             )
             db.execute('DELETE FROM dismissed WHERE listing_key = ?', (listing_key,))
+            db.execute('DELETE FROM click_events WHERE listing_key = ? AND unsaved = 1', (listing_key,))
 
     def remove_prospect(self, listing_key):
         with self._connect() as db:
@@ -275,19 +278,22 @@ class ProspectStore:
         if lbl == 1 and prospect_board:
             self.save_prospect(listing_key, board=prospect_board)
 
-    def record_click(self, listing_key):
+    def record_click(self, listing_key, *, unsaved=False):
         if not listing_key:
             return
         with self._connect() as db:
-            db.execute('INSERT INTO click_events(listing_key, clicked_at) VALUES (?,?)', (listing_key, utc_now()))
+            db.execute('''INSERT INTO click_events(listing_key, clicked_at, unsaved)
+                          SELECT ?, ?, ? WHERE NOT EXISTS (
+                              SELECT 1 FROM prospects WHERE listing_key = ? AND ? = 1
+                          )''', (listing_key, utc_now(), unsaved, listing_key, unsaved))
 
     def get_recent_clicks(self, limit=12):
         with self._connect() as db:
             rows = db.execute(
-                'SELECT listing_key, clicked_at FROM click_events ORDER BY id DESC LIMIT ?',
+                'SELECT listing_key, clicked_at, unsaved FROM click_events ORDER BY id DESC LIMIT ?',
                 (limit,),
             ).fetchall()
-        return [{'listing_key': r[0], 'clicked_at': r[1]} for r in rows]
+        return [{'listing_key': r[0], 'clicked_at': r[1], 'unsaved': bool(r[2])} for r in rows]
 
     def set_listing_status(self, listing_key, status, detail=''):
         with self._connect() as db:

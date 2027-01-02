@@ -436,7 +436,29 @@ async function dismissPin(btn, key) {
   if (VIEW === 'prospects') loadProspects();
 }
 
-/* Pinterest-style Pin Detail + Live Click Feedback + "More Like This" Board */
+let snapshotRequest = 0;
+let viewedListing = '';
+
+function finishListingView() {
+  if (!viewedListing) return;
+  const key = viewedListing;
+  viewedListing = '';
+  if (document.querySelector('#detailPane .prospect-btn.saved')) return;
+  api('/api/click', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, keepalive: true,
+    body: JSON.stringify({listing_key: key, outcome: 'unsaved'}),
+  }).catch(() => {});
+}
+
+document.getElementById('snapModal').addEventListener('close', () => {
+  snapshotRequest++;
+  finishListingView();
+});
+document.getElementById('detailPane').addEventListener('click', e => {
+  if (e.target.closest('a, .fit-link, .prospect-btn')) viewedListing = '';
+});
+window.addEventListener('pagehide', finishListingView);
+
 async function openSnapshot(id, listingKey = '') {
   const modal = document.getElementById('snapModal');
   const scroll = document.getElementById('snapScroll');
@@ -445,9 +467,8 @@ async function openSnapshot(id, listingKey = '') {
   const simBoard = document.getElementById('similarBoard');
   const simBrands = document.getElementById('similarBrands');
 
-  if (listingKey) {
-    api('/api/click', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ listing_key: listingKey }) });
-  }
+  finishListingView();
+  const request = ++snapshotRequest;
 
   stage.innerHTML = '<div class="shimmer"><div class="spinner"></div>Dressing studio mannequin...</div>';
   detail.innerHTML = '<div class="shimmer"><div class="spinner"></div>Loading details...</div>';
@@ -472,12 +493,14 @@ async function openSnapshot(id, listingKey = '') {
     api('/api/similar/' + id + '?' + simParams),
   ]);
 
+  if (request !== snapshotRequest || !modal.open) return;
   CURRENT_SNAP = snap;
   MODAL_CLOSET_IDS = snap.paired_closet.map(c => c.id);
   renderModalRecipes(snap.outfit_recipes || []);
   renderModalClosetChips(snap.all_closet);
   renderModalDetails(snap);
   renderSimilarBoard(sim);
+  if (listingKey && snap.availability?.status !== 'sold') viewedListing = listingKey;
 
   if (snap.mannequin_url) {
     stage.innerHTML = `<img src="${snap.mannequin_url}" alt="Studio mannequin preview">`;

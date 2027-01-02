@@ -203,3 +203,29 @@ def test_peak_detail_delete_requires_confirmation(demo_client, earlier):
         if earlier:
             assert image.exists()
         browser.close()
+
+
+def test_only_completed_unsaved_listing_sends_pass(demo_client):
+    with playwright.sync_playwright() as pw:
+        if not Path(pw.chromium.executable_path).exists():
+            pytest.skip('Install Playwright Chromium for UI checks')
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_default_timeout(3000)
+        events = []
+        page.on('request', lambda req: events.append(req.post_data_json) if req.url.endswith('/api/click') else None)
+        page.goto(demo_client.base)
+        pin = page.locator('#view-explore .pin').first
+        pin.locator('.pin-open').click()
+        page.locator('#detailPane .listing-title').wait_for()
+        assert events == []
+        with page.expect_response('**/api/click'):
+            page.keyboard.press('Escape')
+        assert events == [{'listing_key': pin.get_attribute('data-key'), 'outcome': 'unsaved'}]
+        pin.locator('.pin-open').click()
+        page.locator('#detailPane .prospect-btn').click()
+        page.locator('#detailPane .saved').wait_for()
+        page.keyboard.press('Escape')
+        page.locator('#snapModal').wait_for(state='hidden')
+        assert len(events) == 1
+        browser.close()

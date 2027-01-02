@@ -18,6 +18,7 @@ from lemon_app.discovery_ops import (
 PHOTO_QUALITY_CUTOFF = 0.68
 CLICK_DECAY = 0.78
 CLICK_WEIGHT = 0.45
+UNSAVED_WEIGHT = 0.15
 PROSPECT_WEIGHT = 0.65
 SEARCH_EXACT_WEIGHT = 1.6
 SEARCH_EXPANDED_WEIGHT = 0.35
@@ -106,6 +107,13 @@ class FeedEngine:
                 'embedding_mode': self.catalog.by_id[seed_id].get('embedding_mode'),
             }
         return {'vec': None, 'label': None, 'lens_mode': False, 'crop_url': None, 'slot': None, 'embedding_mode': None}
+
+    @staticmethod
+    def _unsaved_penalties(recent_clicks, prospects):
+        # A pass is ambiguous. Only demote that listing and never stack repeat views.
+        return {ev['listing_key']: UNSAVED_WEIGHT * CLICK_DECAY ** rank
+                for rank, ev in reversed(list(enumerate(recent_clicks)))
+                if ev.get('unsaved') and ev['listing_key'] not in prospects}
 
     def _build_session_signals(self, prospects, recent_clicks):
         """Build decaying click-session vectors and category-scoped prospect matrices."""
@@ -218,7 +226,9 @@ class FeedEngine:
         dismissed = self.store.get_dismissed_set()
         sold_keys = self.store.get_sold_keys()
         recent_clicks = self.store.get_recent_clicks(limit=10)
-        click_mat, click_w, prospect_mats, click_modes = self._build_session_signals(prospects, recent_clicks)
+        penalties = self._unsaved_penalties(recent_clicks, prospects)
+        positive = [ev for ev in recent_clicks if not ev.get('unsaved') and ev['listing_key'] not in penalties]
+        click_mat, click_w, prospect_mats, click_modes = self._build_session_signals(prospects, positive)
 
         seed = self._resolve_seed(lens_id=lens_id, inspo_id=inspo_id, seed_id=seed_id)
         nudge = parse_nudge(q)
@@ -265,7 +275,7 @@ class FeedEngine:
             rank_score = self._score_candidate(it, ctx, exact_hits, exp_hits) + advice.adjustment
             lk = it['listing_key']
             p_info = prospects.get(lk)
-            candidates.append((rank_score, {
+            candidates.append((rank_score - penalties.get(lk, 0), {
                 'id': it['id'], 'listing_key': lk, 'source': it['source'],
                 'title': it['title'], 'brand': it['brand'], 'size': it['size'],
                 'price': it['price'], 'category': it['category'], 'deal': it.get('deal'),
@@ -325,6 +335,7 @@ class FeedEngine:
         prospects = self.store.get_prospects_map()
         dismissed = self.store.get_dismissed_set()
         sold_keys = self.store.get_sold_keys()
+        penalties = self._unsaved_penalties(self.store.get_recent_clicks(limit=10), prospects)
         use_bands = (max_price is None and price_mode == 'bands')
 
         candidates = []
@@ -353,7 +364,7 @@ class FeedEngine:
             same_cat_bonus = 0.12 if it['category'] == seed_it['category'] else 0.0
             score = advice.adjustment + sim * 4.0 + same_cat_bonus + 0.15 * it['taste_score']
             p_info = prospects.get(lk)
-            candidates.append((score, {
+            candidates.append((score - penalties.get(lk, 0), {
                 'id': it['id'], 'listing_key': lk, 'source': it['source'],
                 'title': it['title'], 'brand': it['brand'], 'size': it['size'],
                 'price': it['price'], 'category': it['category'], 'deal': it.get('deal'),

@@ -305,7 +305,7 @@ def make_handler(app: LemonApp):
                     return self._json({'ok': False, 'error': f'{type(exc).__name__}: {exc}'}, HTTPStatus.BAD_REQUEST)
             if path == '/api/click':
                 lk = body.get('listing_key', '')
-                app.store.record_click(lk)
+                app.store.record_click(lk, unsaved=body.get('outcome') == 'unsaved')
                 return self._json({'ok': True, 'session_clicks': len(app.store.get_recent_clicks(10))})
             if path == '/api/liveness/sweep':
                 prospects = list(app.store.get_prospects_map().keys())
