@@ -11,20 +11,21 @@
 </head>
 <body class="ry-light">
 <ry-plaster aria-hidden="true"></ry-plaster>
-<div class="ry-page">
+<div class="ry-page architecture">
 <header class="ry-head">
   <h1><a href="index.html"><lemon-mark></lemon-mark> Lemon</a></h1>
   <nav aria-label="Lemon"><a href="index.html">Overview</a> <span aria-hidden="true">/</span> <a href="outfits.html">Outfits</a> <span aria-hidden="true">/</span> <a href="architecture.html" aria-current="page">Architecture</a> <span aria-hidden="true">/</span> <a href="https://github.com/hub-ry/lemon">Code ↗</a></nav>
 </header>
 <main>
-<section class="hero">
-  <h2>How Lemon picks a piece</h2>
-  <p>Three inputs shape one feed. A listing has to clear the practical checks before its visual match can move it up the list. Open a step below to see what happens.</p>
-</section>
 <figure class="diagram">
-  <a href="img/architecture.png"><img src="img/architecture.png" alt="Listings, taste, fit and price inform Big Brother. It ranks the feed. Saves and passes inform future recommendations, and Peak builds outfits."></a>
-  <figcaption>Open the diagram at full size.</figcaption>
+  <a href="img/architecture.png" aria-label="Open the full-size architecture diagram">
+    <img src="img/architecture.png" width="1448" height="1086" alt="Requests and marketplace listings feed the local catalog. Pinterest boards, visual matches and past votes shape ranking alongside fit and price. Big Brother ranks the Explore feed. Peak combines ranked listings with closet pieces and learns from deleted outfits.">
+  </a>
+  <figcaption><a href="img/architecture.png">Open full size ↗</a></figcaption>
 </figure>
+<section class="walkthrough">
+<h2>2. How Lemon picks a piece</h2>
+<p>A listing has to clear the practical checks before its visual match can move it up the list. Open a step below to see what happens.</p>
 <details open><summary>01 &nbsp; Finding candidates</summary>
 <p>A request checks the local catalog and queues a marketplace hunt for Grokbot. If I paste a product link, Lemon can use words in the URL while the hunt is pending. Photo search compares the full image and any useful crops with catalog photos.</p></details>
 <details><summary>02 &nbsp; Learning visual taste</summary>
@@ -36,6 +37,7 @@
 <p><a href="outfits.html">See the generated looks →</a></p></details>
 <details><summary>05 &nbsp; Learning from a pass</summary>
 <p>Closing a listing without saving it gives that piece a small, temporary penalty. Saving it clears the penalty. Deleting a Peak outfit rules out the same combination and can lower the score of similar combinations without rejecting every garment in the outfit.</p></details>
+</section>
 </main>
 <footer>By <a href="https://ryhub.dev/">Ryan Hubbart</a> · <select id="theme" aria-label="Color theme">
   <option value="system">System</option>

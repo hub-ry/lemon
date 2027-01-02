@@ -20,7 +20,21 @@ figcaption, small { display: block; font-size: .9em; color: var(--muted); margin
 .trio img { aspect-ratio: .54; object-fit: cover }
 .trio a:hover img, .thumbs a:hover img { opacity: .85 }
 .ry-metrics td:nth-child(2) { font-weight: bold }
-.diagram { margin: 16px 0 }
+.architecture { --column-width: 1120px }
+body:is(.ry-light,.ry-dark) .architecture { margin-block: 16px; padding: clamp(16px, 2.5vw, 30px) }
+.architecture .ry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-bottom: 18px;
+}
+.architecture .ry-head nav { margin: 0 }
+.diagram img { height: auto; cursor: zoom-in }
+.diagram figcaption { text-align: right }
+.walkthrough { max-width: 62ch; margin-inline: auto }
+.walkthrough h2 { font: bold 1.5em/1.2 Arial, sans-serif; margin-bottom: 0 }
 details { border-top: 1px solid var(--rule); padding: 10px 0 }
 summary { cursor: pointer }
 details p { margin: 8px 0 0 }
