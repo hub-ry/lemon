@@ -3,21 +3,45 @@ import hashlib
 import json
 import re
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, TypedDict
 
 from lemon_app.config import DB_PATH, DEFAULT_THREADS, utc_now
 from lemon_app.peak_feedback import deleted_example, learn_render
 
 
+class Click(TypedDict):
+    listing_key: str
+    clicked_at: str
+    unsaved: bool
+
+
+class Prospect(TypedDict):
+    board: str
+    note: str
+    saved_at: str
+
+
+class Vote(TypedDict):
+    label: int
+    arm: str
+    presented_idx: int | None
+    elapsed_ms: int | None
+
+
+Outfit = dict[str, Any]
+
+
 class ProspectStore:
-    def __init__(self, db_path=DB_PATH):
+    def __init__(self, db_path: str | Path = DB_PATH) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
     @contextmanager
-    def _connect(self):
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         # Close each connection explicitly: sqlite3's context manager commits without closing FDs.
         conn = sqlite3.connect(str(self.db_path), timeout=10.0)
         try:
@@ -26,7 +50,7 @@ class ProspectStore:
         finally:
             conn.close()
 
-    def _init_db(self):
+    def _init_db(self) -> None:
         with self._connect() as db:
             db.execute('PRAGMA journal_mode=WAL')
             db.execute('PRAGMA synchronous=NORMAL')
@@ -99,6 +123,11 @@ class ProspectStore:
                     checked_at TEXT NOT NULL
                 )
             """)
+            # Earlier sweeps treated HTTP 404 responses as confirmed sales.
+            db.execute("""
+                UPDATE listing_status SET status = 'unknown'
+                WHERE status = 'sold' AND detail = 'http_404'
+            """)
             if db.execute('SELECT count(*) FROM threads').fetchone()[0] == 0:
                 now = utc_now()
                 for t in DEFAULT_THREADS:
@@ -107,7 +136,7 @@ class ProspectStore:
                         (t['slug'], t['emoji'], t['name'], t['keywords'], t['vibe_note'], now),
                     )
 
-    def init_peak_gallery(self, cache):
+    def init_peak_gallery(self, cache: Path) -> None:
         with self._connect() as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute("""
@@ -135,24 +164,24 @@ class ProspectStore:
                 ))
 
     @staticmethod
-    def _peak_cards(run_id, outfits):
+    def _peak_cards(run_id: int | None, outfits: list[Outfit | None]) -> list[Outfit]:
         return [dict(outfit, peak_id=f'{run_id}:{slot}') for slot, outfit in enumerate(outfits) if outfit]
 
-    def save_peak_run(self, keys, outfits):
+    def save_peak_run(self, keys: list[str], outfits: list[Outfit | None]) -> list[Outfit]:
         with self._connect() as db:
             cursor = db.execute('INSERT INTO peak_runs(created_at, lead_keys, outfits) VALUES (?, ?, ?)',
                                 (utc_now(), json.dumps(keys), json.dumps(outfits)))
             return self._peak_cards(cursor.lastrowid, outfits)
 
-    def peak_examples(self):
+    def peak_examples(self) -> list[tuple[str | None, bytes, bytes | None]]:
         with self._connect() as db:
             return db.execute('SELECT signature, colors, vectors FROM peak_feedback').fetchall()
 
-    def update_peak_vectors(self, identity, vectors):
+    def update_peak_vectors(self, identity: int, vectors: bytes) -> None:
         with self._connect() as db:
             db.execute('UPDATE peak_feedback SET vectors = ? WHERE id = ?', (vectors, identity))
 
-    def delete_peak(self, peak_id, cache, *, encode=True):
+    def delete_peak(self, peak_id: object, cache: Path, *, encode: bool = True) -> bool:
         if not isinstance(peak_id, str):
             return False
         earlier = re.fullmatch(r'/photo/mannequin/([0-9a-f]{18}\.png)', peak_id)
@@ -167,6 +196,7 @@ class ProspectStore:
                 if not db.execute('DELETE FROM earlier_renders WHERE filename = ?', (earlier[1],)).rowcount:
                     return False
             else:
+                assert match is not None
                 row = db.execute('SELECT outfits FROM peak_runs WHERE id = ?', (match[1],)).fetchone()
                 if not row:
                     return False
@@ -194,30 +224,30 @@ class ProspectStore:
             learn_render(self, identity, crops)
         return True
 
-    def peak_leads(self):
+    def peak_leads(self) -> list[str]:
         with self._connect() as db:
             rows = db.execute('SELECT lead_keys FROM peak_runs ORDER BY id')
             return [key for row in rows for key in json.loads(row[0])]
 
-    def peak_gallery(self):
+    def peak_gallery(self) -> tuple[list[Outfit], list[str]]:
         with self._connect() as db:
             rows = db.execute('SELECT id, outfits FROM peak_runs ORDER BY id DESC')
             outfits = [card for run_id, raw in rows for card in self._peak_cards(run_id, json.loads(raw))]
             earlier = [row[0] for row in db.execute('SELECT filename FROM earlier_renders ORDER BY modified DESC')]
         return outfits, earlier
 
-    def get_prospects_map(self):
+    def get_prospects_map(self) -> dict[str, Prospect]:
         with self._connect() as db:
             rows = db.execute('SELECT listing_key, board, note, saved_at FROM prospects').fetchall()
         return {r[0]: {'board': r[1], 'note': r[2], 'saved_at': r[3]} for r in rows}
 
-    def get_dismissed_set(self):
+    def get_dismissed_set(self) -> set[str]:
         with self._connect() as db:
             return {r[0] for r in db.execute('SELECT listing_key FROM dismissed').fetchall()}
 
-    def get_threads(self):
+    def get_threads(self) -> list[dict[str, Any]]:
         prospects = self.get_prospects_map()
-        counts = {}
+        counts: dict[str, int] = {}
         for info in prospects.values():
             counts[info['board']] = counts.get(info['board'], 0) + 1
         with self._connect() as db:
@@ -232,7 +262,7 @@ class ProspectStore:
             for r in rows
         ]
 
-    def create_thread(self, emoji, name, keywords='', vibe_note=''):
+    def create_thread(self, emoji: str, name: str, keywords: str = '', vibe_note: str = '') -> dict[str, str]:
         name = (name or '').strip()
         if not name:
             raise ValueError('Thread name is required')
@@ -245,11 +275,11 @@ class ProspectStore:
             )
         return {'slug': slug, 'emoji': emoji, 'name': name, 'keywords': keywords, 'vibe_note': vibe_note}
 
-    def delete_thread(self, slug):
+    def delete_thread(self, slug: str) -> None:
         with self._connect() as db:
             db.execute('DELETE FROM threads WHERE slug = ?', (slug,))
 
-    def save_prospect(self, listing_key, board='Dark', note=''):
+    def save_prospect(self, listing_key: str, board: str = 'Dark', note: str = '') -> None:
         board = (board or 'Dark').strip() or 'Dark'
         with self._connect() as db:
             db.execute(
@@ -259,11 +289,11 @@ class ProspectStore:
             db.execute('DELETE FROM dismissed WHERE listing_key = ?', (listing_key,))
             db.execute('DELETE FROM click_events WHERE listing_key = ? AND unsaved = 1', (listing_key,))
 
-    def remove_prospect(self, listing_key):
+    def remove_prospect(self, listing_key: str) -> None:
         with self._connect() as db:
             db.execute('DELETE FROM prospects WHERE listing_key = ?', (listing_key,))
 
-    def dismiss_item(self, listing_key):
+    def dismiss_item(self, listing_key: str) -> None:
         with self._connect() as db:
             db.execute(
                 'INSERT OR REPLACE INTO dismissed(listing_key, dismissed_at) VALUES (?,?)',
@@ -271,7 +301,7 @@ class ProspectStore:
             )
             db.execute('DELETE FROM prospects WHERE listing_key = ?', (listing_key,))
 
-    def log_session(self, preface, category, max_price):
+    def log_session(self, preface: str, category: str, max_price: float | None) -> None:
         if not (preface or '').strip():
             return
         with self._connect() as db:
@@ -280,7 +310,7 @@ class ProspectStore:
                 (preface.strip(), category, max_price, utc_now()),
             )
 
-    def get_recent_sessions(self, limit=6):
+    def get_recent_sessions(self, limit: int = 6) -> list[dict[str, Any]]:
         with self._connect() as db:
             rows = db.execute(
                 'SELECT preface, category, max_price, created_at FROM sessions ORDER BY id DESC LIMIT ?',
@@ -288,7 +318,7 @@ class ProspectStore:
             ).fetchall()
         return [{'preface': r[0], 'category': r[1], 'max_price': r[2], 'created_at': r[3]} for r in rows]
 
-    def get_cohort_votes_map(self, cohort_id):
+    def get_cohort_votes_map(self, cohort_id: str) -> dict[str, Vote]:
         with self._connect() as db:
             rows = db.execute(
                 'SELECT listing_key, label, arm, presented_idx, elapsed_ms FROM cohort_votes WHERE cohort_id = ?',
@@ -300,8 +330,9 @@ class ProspectStore:
         }
 
     def save_cohort_vote(
-        self, cohort_id, listing_key, label, arm='', prospect_board='', presented_idx=None, elapsed_ms=None,
-    ):
+        self, cohort_id: str, listing_key: str, label: int, arm: str = '', prospect_board: str = '',
+        presented_idx: int | None = None, elapsed_ms: int | None = None,
+    ) -> None:
         lbl = 1 if int(label) > 0 else -1
         with self._connect() as db:
             db.execute(
@@ -312,7 +343,7 @@ class ProspectStore:
         if lbl == 1 and prospect_board:
             self.save_prospect(listing_key, board=prospect_board)
 
-    def record_click(self, listing_key, *, unsaved=False):
+    def record_click(self, listing_key: str, *, unsaved: bool = False) -> None:
         if not listing_key:
             return
         with self._connect() as db:
@@ -321,7 +352,7 @@ class ProspectStore:
                               SELECT 1 FROM prospects WHERE listing_key = ? AND ? = 1
                           )''', (listing_key, utc_now(), unsaved, listing_key, unsaved))
 
-    def get_recent_clicks(self, limit=12):
+    def get_recent_clicks(self, limit: int = 12) -> list[Click]:
         with self._connect() as db:
             rows = db.execute(
                 'SELECT listing_key, clicked_at, unsaved FROM click_events ORDER BY id DESC LIMIT ?',
@@ -329,14 +360,14 @@ class ProspectStore:
             ).fetchall()
         return [{'listing_key': r[0], 'clicked_at': r[1], 'unsaved': bool(r[2])} for r in rows]
 
-    def set_listing_status(self, listing_key, status, detail=''):
+    def set_listing_status(self, listing_key: str, status: str, detail: str = '') -> None:
         with self._connect() as db:
             db.execute(
                 'INSERT OR REPLACE INTO listing_status(listing_key, status, detail, checked_at) VALUES (?,?,?,?)',
                 (listing_key, status, detail or '', utc_now()),
             )
 
-    def get_listing_status(self, listing_key):
+    def get_listing_status(self, listing_key: str) -> dict[str, str] | None:
         with self._connect() as db:
             row = db.execute(
                 'SELECT status, detail, checked_at FROM listing_status WHERE listing_key = ?',
@@ -346,20 +377,20 @@ class ProspectStore:
             return None
         return {'status': row[0], 'detail': row[1], 'checked_at': row[2]}
 
-    def get_sold_keys(self):
+    def get_sold_keys(self) -> set[str]:
         with self._connect() as db:
             return {r[0] for r in db.execute("SELECT listing_key FROM listing_status WHERE status = 'sold'").fetchall()}
 
-    def board_choices(self):
+    def board_choices(self) -> dict[str, bool]:
         with self._connect() as db:
             return {url: bool(enabled) for url, enabled in db.execute(
                 'SELECT url, enabled FROM pinterest_boards ORDER BY rowid')}
 
-    def add_board(self, url):
+    def add_board(self, url: str) -> None:
         with self._connect() as db:
             db.execute('INSERT OR IGNORE INTO pinterest_boards(url) VALUES (?)', (url,))
 
-    def select_boards(self, urls):
+    def select_boards(self, urls: list[str]) -> None:
         with self._connect() as db:
             db.execute('UPDATE pinterest_boards SET enabled=0')
             db.executemany('UPDATE pinterest_boards SET enabled=1 WHERE url=?', [(url,) for url in urls])

@@ -56,3 +56,25 @@ def test_duplicate_lens_upload_does_not_evict_another_search(demo_client, monkey
         ids = list(pool.map(upload, range(32, 72)))
     assert len(set(ids)) == 40
     assert sum(demo_client.get('/api/feed?lens_id=' + lid)['lens_mode'] for lid in ids) == 32
+
+
+def test_lens_missing_weights_gives_offline_fetch_command(demo_client, monkeypatch):
+    import base64
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from lemon_app import lens
+
+    def missing(*, repo_id, filename, local_files_only):
+        assert local_files_only
+        raise FileNotFoundError(filename)
+
+    monkeypatch.setitem(sys.modules, 'huggingface_hub', SimpleNamespace(hf_hub_download=missing))
+    monkeypatch.setattr(lens, '_MODELS', None)
+    monkeypatch.setattr(lens, 'segment_garment', lambda image, slot: (None, {'segmented': False}))
+    data = base64.b64encode(Path(demo_client.app.catalog.by_id[0]['path']).read_bytes()).decode()
+    with pytest.raises(HTTPError) as exc:
+        demo_client.post('/api/lens', {'image': data})
+    assert exc.value.code == 400
+    assert 'hf download timm/ViT-B-16-SigLIP open_clip_model.safetensors' in json.load(exc.value)['error']

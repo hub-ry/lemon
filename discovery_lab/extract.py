@@ -9,7 +9,11 @@ import numpy as np
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / '.cache/discovery'
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+
+from lemon_app.config import IMAGE_DIR, OUT  # noqa: E402
+from lemon_app.model_cache import offline_model
 
 
 def photos(folder):
@@ -32,8 +36,9 @@ def main(folder):
     from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection
     torch.set_num_threads(5)
     name = 'openai/clip-vit-base-patch32'
-    processor = CLIPImageProcessor.from_pretrained(name, local_files_only=True)
-    model = CLIPVisionModelWithProjection.from_pretrained(name, local_files_only=True).eval()
+    with offline_model(name):
+        processor = CLIPImageProcessor.from_pretrained(name, local_files_only=True)
+        model = CLIPVisionModelWithProjection.from_pretrained(name, local_files_only=True).eval()
     OUT.mkdir(exist_ok=True, parents=True)
     rows = list(photos(folder))
     if not rows:
@@ -51,4 +56,4 @@ def main(folder):
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]) if len(sys.argv)>1 else Path('/Volumes/EXTREME/depop-finder-image-cache'))
+    main(Path(sys.argv[1]) if len(sys.argv)>1 else IMAGE_DIR)

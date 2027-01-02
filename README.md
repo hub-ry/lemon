@@ -6,6 +6,32 @@ Lemon is a **personal secondhand clothing recommender** I built to experiment wi
 
 Under the hood, it's a local Python and SQLite web app that scores Depop, Vinted, and Grailed listings using frozen vision embeddings (SigLIP and MODA, a fashion-tuned SigLIP) over background-stripped photos (`u2netp`), a 5-fold out-of-fold logistic regression ranker, and vectorized diversity reranking in NumPy. It also has garment-segmented reverse image search, mannequin outfit try-on (FLUX.2 / Gemini), a 4-pillar listing critic, and a randomized blind evaluation queue. The full write-up is at [lemon.ryhub.dev](https://lemon.ryhub.dev) and the offline experiments live in [discovery_lab/](discovery_lab/README.md).
 
+<!-- App screenshot goes here. -->
+
+## Architecture
+
+```mermaid
+flowchart TD
+    H[Historical votes and JPEGs] --> E[SigLIP and MODA embeddings]
+    L[Listing JSONL] --> I[Ingestion and deduplication]
+    I --> E
+    E --> F[Freeze cohort scores]
+    E --> C[Catalog index]
+    F --> N[(Cohort files)]
+    N --> C
+    C --> R[Taste, fit and diversity ranking]
+    R --> UI[Explore feed]
+    UI --> A[Clicks, prospects and dismissals]
+    A --> S[(SQLite feedback)]
+    S --> R
+    N --> B[Blind evaluation]
+    S -->|Cohort votes| B
+```
+
+The catalog scores historical items out of fold. For new listings, ingestion records
+predictions before blind voting starts. Explore can change with feedback while the
+evaluation reads the saved predictions.
+
 ## Results
 
 I trained on 1,292 Depop and Vinted votes and rated 1,894 Grailed listings blind. I liked 171 (9.0%). These are the December 29 scores before the current fit, condition and feedback changes.
@@ -30,7 +56,7 @@ Requires Python 3.11+. The `--demo` flag boots a synthetic catalog with no priva
 ```sh
 git clone https://github.com/hub-ry/lemon.git
 cd lemon
-python3 -m pip install -e ".[dev]"
+python3 -m pip install -r requirements-dev.txt -e ".[dev]"
 python3 lemon_app/server.py --demo --port 8767
 ```
 
@@ -51,11 +77,55 @@ BFL_API_KEY=<your Black Forest Labs API key>
 python3 -m pip install -e ".[ml,dev]"
 ```
 
-3. Restart without `--demo` once your local SQLite databases and embeddings are in `.cache/discovery/`:
+## Running on real data
+
+Run from the checkout root with the ML extras installed. Start with an empty
+`.cache/discovery/` in a separate checkout. Keep your original data intact.
+The example uses raw photos for both training and retrieval.
+
+1. Supply your own history. A listing dump alone has no training labels.
+   Put `personal_finder.sqlite` at the repository root. Its `personal_votes`
+   table needs `listing_key`, `title`, `brand`, `price`, `image_url`, `label`,
+   `voted_at`, `size` and `url`. Include both likes (`1`) and passes (`-1`).
+   Put each historical JPEG in `.cache/images/` under the first 24 hex digits
+   of the SHA-256 of its UTF-8 image URL, followed by `.jpg`. To use another
+   directory, set `LEMON_IMAGE_DIR` in `.env`. See [.env.example](.env.example)
+   for the other paths and fit settings.
+
+2. Fetch the weights once and build the historical cache. CLIP runs during photo
+   extraction. SigLIP and MODA use the same ordered rows from `photos.npz`.
 
 ```sh
-python3 lemon_app/server.py --port 8767
+hf download openai/clip-vit-base-patch32
+hf download timm/ViT-B-16-SigLIP open_clip_model.safetensors
+hf download HopitAI/moda-fashion-distilled open_clip_model.safetensors
+python3 -m discovery_lab.extract
+python3 -m discovery_lab.siglip
+python3 - <<'PYTHON'
+import json
+import numpy as np
+from discovery_lab.benchmark_moda import load_or_encode
+from lemon_app.config import OUT
+
+with np.load(OUT / 'photos.npz') as data:
+    load_or_encode(json.loads(str(data['rows'])))
+PYTHON
 ```
+
+3. Put new listings in `listings.jsonl`, one JSON object per line. Supply the
+   listing `url`, a downloadable `image_url`, `source`, `id`, `title`, `brand`,
+   `size` and numeric `price`. Use fresh listings with different photos from
+   your training set. Ingest the batch and start the app.
+
+```sh
+python3 -m discovery_lab.ingest_cohort listings.jsonl --cohort first-run --no-strip-bg
+python3 -m lemon_app.server --port 8767
+```
+
+Open [Explore](http://127.0.0.1:8767/) or inspect
+[the feed JSON](http://127.0.0.1:8767/api/feed?max_price=bands).
+Use a new cohort ID for each batch. Reusing an ID fails unless you pass
+`--force`, which replaces the predictions and manifest but retains saved votes.
 
 ## Contributing
 
@@ -64,5 +134,5 @@ To report a bug, [open an issue](https://github.com/hub-ry/lemon/issues) with st
 To contribute code, fork the repository and create a branch for your change:
 
 1. Add a test for the behavior you're changing and run it with `pytest`. For example, `pytest tests/test_ranking.py` checks feed and similarity invariants.
-2. Run the full suite and linter: `pytest -q` and `ruff check .`.
+2. Install Chromium with `python3 -m playwright install chromium`. Run `pytest -q`, `ruff check .` and `mypy lemon_app`.
 3. Open a pull request explaining what changed and how you tested it.

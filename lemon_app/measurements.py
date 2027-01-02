@@ -3,9 +3,9 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass
 
+from lemon_app.config import BODY_LENGTH_TARGET, INSEAM_TARGET
+
 CM_PER_INCH = 2.54
-INSEAM_TARGET = 33
-BODY_LENGTH_TARGET = 27
 PANTS = ('waist_circumference', 'inseam', 'front_rise', 'thigh_width', 'leg_opening')
 TOP = ('pit_to_pit', 'body_length', 'shoulder_width', 'sleeve_length')
 

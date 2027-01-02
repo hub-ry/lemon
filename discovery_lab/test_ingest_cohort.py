@@ -4,6 +4,7 @@ import sqlite3
 import sys
 
 import numpy as np
+import pytest
 
 from discovery_lab import ingest_cohort as ic
 
@@ -139,7 +140,7 @@ def test_cli_keeps_seller_evidence_separate_from_the_size_tag(tmp_path, monkeypa
     (tmp_path / 'evidence.jsonl').write_text('\n'.join(map(json.dumps, [
         evidence, {**evidence, 'source': 'depop', 'fit_status': 'review'}])))
     monkeypatch.setattr(ic, 'COHORTS_DIR', tmp_path)
-    monkeypatch.setattr(ic, 'EXTREME_COHORT_IMGS', tmp_path / 'imgs')
+    monkeypatch.setattr(ic, 'COHORT_IMAGES', tmp_path / 'imgs')
     x = np.eye(2)
     monkeypatch.setattr(ic, 'load_historical_train', lambda **kw: (x, x, np.hstack([x, x]), np.array([0, 1]), set(), set()))
     monkeypatch.setattr(ic, '_download_one', lambda r, d: (r, 'test.jpg', 'digest', None))
@@ -151,3 +152,79 @@ def test_cli_keeps_seller_evidence_separate_from_the_size_tag(tmp_path, monkeypa
     assert saved['size'] == 'W34'
     assert saved['measurements'] == evidence['measurements']
     assert saved['fit_status'] == 'conflict'
+
+    path.write_text(json.dumps({**row, 'title': 'Revised title'}))
+    sys.argv.append('--force')
+    ic.main()
+    with np.load(tmp_path / 'batch' / 'cohort.npz') as cohort:
+        assert json.loads(str(cohort['rows']))[0]['title'] == 'Revised title'
+
+
+def test_cli_refuses_existing_cohort_before_loading_inputs(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ic, 'COHORTS_DIR', tmp_path)
+    out = tmp_path / 'frozen'
+    out.mkdir()
+    (out / 'cohort.npz').write_bytes(b'original scores')
+    (out / 'manifest.json').write_text('{"cohort_id":"frozen"}')
+    before = {f.name: f.read_bytes() for f in out.iterdir()}
+    monkeypatch.setattr(sys, 'argv', ['ingest_cohort.py', 'missing.jsonl', '--cohort', 'frozen'])
+    with pytest.raises(SystemExit) as error:
+        ic.main()
+    assert error.value.code == 2
+    assert 'already exists' in capsys.readouterr().err
+    assert {f.name: f.read_bytes() for f in out.iterdir()} == before
+
+
+def test_publication_cannot_replace_a_frozen_cohort(tmp_path):
+    out = tmp_path / 'race'
+    data = np.eye(1)
+    ic.atomic_write_cohort(out, [{'frozen_combo': 1}], data, data, {'cohort_id': 'race'})
+    before = {f.name: f.read_bytes() for f in out.iterdir()}
+    with pytest.raises(FileExistsError):
+        ic.atomic_write_cohort(out, [{'frozen_combo': 2}], data, data, {'cohort_id': 'race'})
+    assert {f.name: f.read_bytes() for f in out.iterdir()} == before
+
+
+def test_cli_rejects_unsafe_cohort_ids_before_ingestion(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ic, 'COHORTS_DIR', tmp_path)
+    for name in ('../outside', '/tmp/other', '.', '_images', ''):
+        monkeypatch.setattr(sys, 'argv', ['ingest_cohort.py', 'missing.jsonl', '--cohort', name])
+        with pytest.raises(SystemExit) as error:
+            ic.main()
+        assert error.value.code == 2
+        assert 'Invalid cohort' in capsys.readouterr().err
+
+
+def test_manifest_failure_leaves_no_readable_cohort(tmp_path):
+    out = tmp_path / 'incomplete'
+    with pytest.raises(TypeError):
+        ic.atomic_write_cohort(out, [], [], [], {'invalid': object()})
+    assert not out.exists()
+
+
+def test_simultaneous_publications_keep_one_consistent_pair(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+    from threading import Barrier
+
+    out = tmp_path / 'same'
+    barrier = Barrier(2, timeout=5)
+    rename = Path.rename
+
+    def publish(path, target):
+        barrier.wait()
+        return rename(path, target)
+
+    def write(i):
+        try:
+            ic.atomic_write_cohort(out, [{'score': i}], [], [], {'run': i})
+        except FileExistsError:
+            return None
+        return i
+
+    monkeypatch.setattr(Path, 'rename', publish)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        winner, = [i for i in pool.map(write, (1, 2)) if i is not None]
+    assert json.loads((out / 'manifest.json').read_text())['run'] == winner
+    with np.load(out / 'cohort.npz') as data:
+        assert json.loads(str(data['rows'])) == [{'score': winner}]

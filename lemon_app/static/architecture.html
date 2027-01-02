@@ -385,7 +385,7 @@ const INFO = {
   prospects: { name: 'Prospects & sessions', status: 'built', path: 'lemon_prospects.sqlite', desc: 'Stores every item you Prospect (grouped by board/thread), hidden items, and explicit per-session preface hunts.' },
   bible: { name: 'Local Style Rules (4 pillars)', status: 'built', path: 'local gitignored config', desc: 'Human-editable local rules (gitignored): brand tiers, price comps, personal fit/fabric constraints, and silhouette anchors.' },
   votes: { name: 'Raw votes & sightings DB', status: 'built', path: 'personal_finder.sqlite + sell_tracker.sqlite', desc: '1,602 historical votes (Dec 19 and Dec 23), 1,689 tracked Depop/Vinted listings, and 24 vote-only records (1,713 unique keys).' },
-  refs: { name: 'Closet (6) & Inspo (52) SSD', status: 'built', path: '/Volumes/EXTREME/lemon-refs/', desc: '6 real photographed wardrobe pieces and 52 positive silhouette references stored locally for visual grounding.' },
+  refs: { name: 'Closet (6) & Inspo (52) SSD', status: 'built', path: 'LEMON_CLOSET_DIR + LEMON_INSPO_DIR', desc: '6 real photographed wardrobe pieces and 52 positive silhouette references stored locally for visual grounding.' },
   stage0: { name: 'Stage-0 deterministic filter', status: 'built', path: 'discovery_lab/expert.py', desc: 'Drops wrong sizes, women\'s listings, mall junk brands, and over-budget asks before any vision model runs (527 -> 111).' },
   auth: { name: 'AI-photo & dropship flagger', status: 'built', path: 'lemon_app/audit_authenticity.py', desc: 'Classifies active listing photos into REAL_SECONDHAND, AI_GENERATED, or STOCK_DROPSHIP and hides flagged items from Explore (3 caught of 80 scanned).' },
   dropped: { name: 'Flagged audit tab', status: 'built', path: 'lemon_app/static/index.html', desc: 'Inspectable quarantine tab for flagged AI-generated and dropship photos so false positives are easy to spot.' },
@@ -400,7 +400,7 @@ const INFO = {
   updater: { name: 'Running taste & prospect updater', status: 'built', path: 'lemon_app/server.py', desc: 'Updates per-thread ranking centroids on Prospect/dismiss clicks and tracks live wardrobe gaps.' },
   eval: { name: 'Fresh cohort eval & A-vs-B refit', status: 'todo', path: 'Next: discovery_lab/evaluate.py', desc: 'Evaluate on a second fresh chronological cohort and fit a simple linear/pairwise preference model on A-vs-B + "both bad" votes. Intentionally skipping RL/DPO at 1-user scale.' },
   ebay: { name: 'eBay Browse API', status: 'todo', path: 'Pending eBay dev key approval', desc: 'Official 5,000 calls/day search + search_by_image for live, currently-for-sale secondhand listings.' },
-  archive: { name: 'Depop & Vinted archive', status: 'built', path: '/Volumes/EXTREME/depop-finder-image-cache', desc: '1,689 tracked listings plus 24 vote-only records (1,713 unique keys) and 1,319 matched photos used for offline evaluation and local browsing.' },
+  archive: { name: 'Depop & Vinted archive', status: 'built', path: 'LEMON_IMAGE_DIR', desc: '1,689 tracked listings plus 24 vote-only records (1,713 unique keys) and 1,319 matched photos used for offline evaluation and local browsing.' },
   gemini: { name: 'Gemini 2.5 Flash & local MPS GPU', status: 'built', path: '.env (GEMINI_API_KEY) + Apple Silicon MPS', desc: 'Runs the 4-pillar critic, AI-photo detection, mannequin renders, and local SigLIP/MODA encoding.' },
 };
 

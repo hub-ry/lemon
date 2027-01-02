@@ -8,13 +8,12 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import numpy as np
-from extract import OUT, ROOT
-from policy import fit
 from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
-from lemon_app.filters import deterministic_reject_reason
+from lemon_app.config import OUT, ROOT
+from lemon_app.filters import deterministic_reject_reason, fit
 
 
 def build_payload():
@@ -496,7 +495,7 @@ function renderExpert() {
   const blind = document.getElementById('hideLabels').checked;
   const judged = DATA.items.filter(x => x.expert && x.expert.score >= 0).sort((a, b) => b.expert.score - a.expert.score);
   if (!judged.length) {
-    document.getElementById('tab-expert').innerHTML = '<div class="box">No critic evaluations cached yet. Run <code>python3 expert.py</code>.</div>';
+    document.getElementById('tab-expert').innerHTML = '<div class="box">No critic evaluations cached yet. Run <code>python3 -m discovery_lab.archive.expert</code>.</div>';
     return;
   }
   const buys = judged.filter(x => x.expert.verdict === 'BUY');

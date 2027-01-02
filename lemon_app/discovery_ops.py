@@ -1,6 +1,8 @@
 """Pricing bands, size normalization, conversational nudge parsing, and closet recipes."""
 import re
 
+from lemon_app.config import WAIST_MAX, WAIST_MIN
+
 CATEGORY_RULES = [
     ('pants', re.compile(r'\b(pants?|trousers?|cargos?|jeans?|denim|slacks|chinos?|joggers?|shorts?)\b', re.I)),
     ('outerwear', re.compile(r'\b(jacket|coat|parka|anorak|bomber|trench|blazer|overcoat|vest|windbreaker|shell|fleece|shearling|sherpa)\b', re.I)),
@@ -545,7 +547,7 @@ def build_big_brother_quip(item):
         sz = item.get('size') or '?'
         msgs = {
             'short_inseam': f'Pass - inseam too short for 6\'3" ({sz}).',
-            'wrong_waist': f'Pass - waist {sz} outside 33-36 range.',
+            'wrong_waist': f'Pass - waist {sz} outside {WAIST_MIN:g}-{WAIST_MAX:g} range.',
             'wrong_size': f'Pass - listed {sz}, won\'t fit L Tall / XL.',
             'womens': 'Pass - women\'s cut, skip.',
             'junk_brand': f"Skip - {item.get('brand') or 'mall'} house brand.",
