@@ -1,16 +1,45 @@
 # Lemon discovery lab
 
-These offline experiments use shared ranking and vision code from `../lemon_app/`.
-Run from this directory with the external image cache mounted. The local Python
-used here was /usr/local/bin/python3. Dependencies are numpy, scikit-learn,
-threadpoolctl, Pillow, torch, transformers, safetensors and pytest.
+The lab uses shared code from [lemon_app](../lemon_app/). Start with the
+[real-data walkthrough](../README.md#running-on-real-data) to build the historical cache.
+Run the commands below from `discovery_lab/` inside the installed environment.
+
+## Script index
+
+Active includes standalone experiments and tests. Archived scripts are kept for historical reference.
+
+| Script | Status | Purpose |
+| --- | --- | --- |
+| `__init__.py` | Active | Marks the offline tools as a Python package. |
+| `extract.py` | Active | Joins vote history to cached JPEGs, removes duplicate photos and encodes CLIP features. |
+| `siglip.py` | Active | Encodes the same photos with SigLIP in archive order. |
+| `text.py` | Active | Embeds brand and title text with MiniLM for a text baseline. |
+| `ingest_cohort.py` | Active | Downloads listing photos, freezes scores and evaluates blind votes. |
+| `blind_results.py` | Active | Computes paired bootstrap intervals for the historical rankers. |
+| `benchmark_moda.py` | Active | Caches MODA embeddings and compares them with SigLIP. |
+| `benchmark_bg_strip.py` | Active | Compares raw and background-stripped embeddings. |
+| `benchmark_pipeline.py` | Active | Measures ranking ablations, latency and HTTP concurrency. |
+| `evaluate.py` | Active | Evaluates held-out days and exports a visual audit. |
+| `policy.py` | Active | Implements chronological scoring, collection signals and replay. |
+| `rank.py` | Active | Ranks a directory of photos with optional creator collections. |
+| `pinterest_capture.py` | Active | Forwards the original command to the app's board capture tool. |
+| `scrape_plan.py` | Active | Emits marketplace queries grouped by brand and price. |
+| `test_blind_results.py` | Active | Checks paired resampling and tied predictions. |
+| `test_discovery_ops.py` | Active | Checks price bands, size parsing and feed diversity. |
+| `test_ingest_cohort.py` | Active | Checks ingestion, cohort publication and ID reuse. |
+| `test_pinterest_capture.py` | Active | Checks board parsing, capture and challenge detection. |
+| `test_policy.py` | Active | Checks time splits, replay and collection signals. |
+| `archive/compare_server.py` | Archived | Serves the previous side-by-side model comparison. |
+| `archive/expert.py` | Archived | Runs the earlier batch critic against ranked listings. |
+
+## Historical baselines
 
     export HF_HUB_OFFLINE=1 LOKY_MAX_CPU_COUNT=4
-    /usr/local/bin/python3 extract.py
-    /usr/local/bin/python3 siglip.py
-    /usr/local/bin/python3 text.py
-    /usr/local/bin/python3 evaluate.py
-    /usr/local/bin/python3 -m pytest -q test_policy.py
+    python3 extract.py
+    python3 siglip.py
+    python3 text.py
+    python3 evaluate.py
+    python3 -m pytest -q test_policy.py
 
 Extract accepts an optional directory of cached JPGs named by the first 24
 hex characters of the URL's SHA256. It reads personal_votes in chronological
@@ -21,8 +50,8 @@ photo paths, votes and outputs stay in ../.cache/discovery.
 
 ## Rank new listings
 
-    /usr/local/bin/python3 rank.py /path/to/listing-photos
-    /usr/local/bin/python3 rank.py /path/to/listing-photos --creators /path/to/collections
+    python3 rank.py /path/to/listing-photos
+    python3 rank.py /path/to/listing-photos --creators /path/to/collections
 
 Use one image per candidate. Optional collections contain one directory per
 curator, with at least two separate garment images per directory. Use images
