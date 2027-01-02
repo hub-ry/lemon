@@ -184,7 +184,7 @@ class CatalogIndex:
             m = meta.get(lk, {})
             size_raw = m.get('size', '')
             title = r.get('title') or ''
-            size = normalize_size(size_raw, title)['canonical'] or size_raw
+            size = normalize_size(size_raw)['canonical'] or size_raw
             cat = infer_category(title)
             price = float(r['price']) if r.get('price') is not None else None
             reject_no_price = deterministic_reject_reason(
@@ -233,7 +233,8 @@ class CatalogIndex:
                 keep_idx.append(j)
                 cat = cr.get('category') or infer_category(cr.get('title', ''))
                 c_price = float(cr['price']) if cr.get('price') is not None else None
-                c_size = normalize_size(cr.get('size') or '', cr.get('title') or '')['canonical'] or (cr.get('size') or '')
+                size_tag = cr.get('size_raw', cr.get('size')) or ''
+                c_size = normalize_size(size_tag)['canonical'] or size_tag
                 item = {
                     'id': idx,
                     'listing_key': lk,
@@ -245,6 +246,13 @@ class CatalogIndex:
                     'title': cr.get('title') or '',
                     'brand': cr.get('brand') or '',
                     'size': c_size,
+                    'measurements': cr.get('measurements') or [],
+                    'fit_status': cr.get('fit_status'),
+                    'conflicts': cr.get('conflicts') or [],
+                    'tag_size': cr.get('tag_size') or '',
+                    'condition': cr.get('condition') or '',
+                    'shipping': cr.get('shipping'),
+                    'currency': cr.get('currency') or 'USD',
                     'price': c_price,
                     'category': cat,
                     'deal': compute_deal_signal(c_price, cr.get('brand'), self.brand_med),
@@ -360,7 +368,7 @@ class CatalogIndex:
             p = img_dir / f'demo_{idx}.jpg'
             if not p.is_file():
                 Image.new('RGB', (240, 300), rgb).save(p, format='JPEG')
-            sz = normalize_size(size_raw, title)['canonical'] or size_raw
+            sz = normalize_size(size_raw)['canonical'] or size_raw
             item = {
                 'id': idx, 'listing_key': lk, 'source': 'demo', 'cohort': 'demo', 'embedding_mode': 'demo', 'is_fresh': True,
                 'is_training_item': False,

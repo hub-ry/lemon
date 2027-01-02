@@ -117,7 +117,7 @@ def normalize_record(raw: dict):
 
     title = str(raw.get('title') or '').strip()
     raw_size = str(raw.get('size') or '').strip()
-    norm_sz = normalize_size(raw_size, title)
+    norm_sz = normalize_size(raw_size)
     category = str(raw.get('category') or '').strip().lower() or infer_category(title)
 
     return {
@@ -282,6 +282,14 @@ def atomic_write_cohort(out_dir: Path, rows, siglip_raw, moda_raw, manifest: dic
 
 def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=True):
     raw_records = load_raw_records(input_path)
+    evidence = {}
+    sidecar = input_path.with_name('evidence.jsonl')
+    if input_path.name == 'listings.jsonl' and sidecar.is_file():
+        for entry in load_raw_records(sidecar):
+            key = (str(entry.get('source') or '').strip().lower(), str(entry.get('external_id') or '').strip())
+            if key in evidence:
+                raise ValueError(f'Duplicate evidence for {key}')
+            evidence[key] = entry
     if not raw_records:
         raise SystemExit(f'No JSON records found in {input_path}')
 
@@ -305,6 +313,10 @@ def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=Tru
             continue
         seen_keys.add(rec['listing_key'])
         seen_urls.add(nu)
+        details = evidence.get((rec['source'], rec['external_id']), raw)
+        for field in ('measurements', 'fit_status', 'conflicts', 'tag_size', 'shipping', 'description'):
+            if field in details:
+                rec[field] = details[field]
         unique.append(rec)
 
     img_base = EXTREME_COHORT_IMGS if EXTREME_COHORT_IMGS.parent.exists() else (COHORTS_DIR / '_images')

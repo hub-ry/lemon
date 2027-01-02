@@ -127,3 +127,27 @@ def test_atomic_write_cohort_leaves_no_partial_files(tmp_path):
     loaded = np.load(out_dir / 'cohort.npz')
     assert json.loads(str(loaded['rows']))[0]['listing_key'] == 'grailed:1'
 
+
+
+def test_cli_keeps_seller_evidence_separate_from_the_size_tag(tmp_path, monkeypatch):
+    path = tmp_path / 'listings.jsonl'
+    row = dict(source='grailed', external_id='10', size='W34', title='Cargo pants 35x32',
+               price=50, url='https://example.com/10', image_url='https://example.com/p.jpg')
+    path.write_text(json.dumps(row))
+    evidence = dict(source='grailed', external_id='10', fit_status='conflict', conflicts=['waist'],
+                    measurements=[dict(dimension='inseam', value=32, unit='in', source='description')])
+    (tmp_path / 'evidence.jsonl').write_text('\n'.join(map(json.dumps, [
+        evidence, {**evidence, 'source': 'depop', 'fit_status': 'review'}])))
+    monkeypatch.setattr(ic, 'COHORTS_DIR', tmp_path)
+    monkeypatch.setattr(ic, 'EXTREME_COHORT_IMGS', tmp_path / 'imgs')
+    x = np.eye(2)
+    monkeypatch.setattr(ic, 'load_historical_train', lambda **kw: (x, x, np.hstack([x, x]), np.array([0, 1]), set(), set()))
+    monkeypatch.setattr(ic, '_download_one', lambda r, d: (r, 'test.jpg', 'digest', None))
+    monkeypatch.setattr(ic, 'encode_both_encoders', lambda rows, **kw: (x[:1], x[:1]))
+    monkeypatch.setattr(sys, 'argv', ['ingest_cohort.py', str(path), '--cohort', 'batch', '--no-strip-bg'])
+    ic.main()
+    with np.load(tmp_path / 'batch' / 'cohort.npz') as cohort:
+        saved, = json.loads(str(cohort['rows']))
+    assert saved['size'] == 'W34'
+    assert saved['measurements'] == evidence['measurements']
+    assert saved['fit_status'] == 'conflict'
