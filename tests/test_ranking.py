@@ -147,3 +147,30 @@ def test_condition_price_and_critic_change_the_same_feed(demo_client):
         item[field] = prev
     demo_client.app.catalog.by_key['demo:8']['expert'] = dict(verdict='BUY', score=90, one_liner='Great cut')
     assert keys(demo_client.get(url))[0] == 'demo:8'
+
+
+def test_measurement_request_follows_uncertain_piece(demo_client):
+    item = demo_client.app.catalog.by_key['demo:2']
+    item.update(size='W34', title='Wool pants', taste_score=99)
+    for path in ('/api/feed?category=pants', '/api/similar/0'):
+        card = next(i for i in demo_client.get(path)['items'] if i['listing_key'] == 'demo:2')
+        assert 'inseam' in card['fit_check']['message']
+        assert 'waist' not in card['fit_check']['message']
+    snap = demo_client.post('/api/snapshot/1', {'check_live': False})
+    assert snap['item']['fit_check'] == card['fit_check']
+    item['measurements'] = [dict(dimension='inseam', value=34, unit='in', source='seller')]
+    assert not demo_client.post('/api/snapshot/1', {'check_live': False})['item']['fit_check']
+    item['measurements'].append(dict(dimension='flat_waist', value=15, unit='in', source='seller'))
+    assert 'demo:2' not in keys(demo_client.get('/api/feed?category=pants'))
+
+
+def test_jacket_asks_for_missing_dimensions_and_hides_known_misfit(demo_client):
+    item = demo_client.app.catalog.by_key['demo:1']
+    item['measurements'] = [dict(dimension='pit_to_pit', value=24, unit='in', source='seller')]
+    check = demo_client.post('/api/snapshot/0', {'check_live': False})['item']['fit_check']
+    assert 'body length' in check['message'] and 'sleeve' in check['message']
+    assert 'pit-to-pit' not in check['message']
+    item.update(size='XS')
+    assert 'demo:1' not in keys(demo_client.get('/api/feed'))
+    item.update(size='L', tag_size='XS')
+    assert 'conflict' in demo_client.post('/api/snapshot/0', {'check_live': False})['item']['fit_check']['reason']

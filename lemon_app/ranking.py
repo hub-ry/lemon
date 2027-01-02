@@ -4,7 +4,7 @@ import hashlib
 
 import numpy as np
 
-from lemon_app.big_brother import purchase_advice, within_budget
+from lemon_app.big_brother import fit_advice, purchase_advice, within_budget
 from lemon_app.config import DEFAULT_STYLE_CONFIG, LENS_CROP_DIR
 from lemon_app.discovery_ops import (
     CATEGORY_PRICE_CAPS,
@@ -275,7 +275,7 @@ class FeedEngine:
                 'taste_score': it['taste_score'],
                 'embedding_mode': it.get('embedding_mode', 'raw'),
                 'photo_quality': pq,
-                'purchase_adjustment': advice.adjustment, 'quip': advice.quip(it),
+                'fit_check': advice.fit_check, 'purchase_adjustment': advice.adjustment, 'quip': advice.quip(it),
                 'expert_verdict': it['expert']['verdict'] if it['expert'] else None,
             }))
 
@@ -360,7 +360,7 @@ class FeedEngine:
                 'url': it['url'], 'photo': it['photo'],
                 'prospected': p_info is not None,
                 'board': p_info['board'] if p_info else 'Saved',
-                'purchase_adjustment': advice.adjustment, 'quip': advice.quip(it),
+                'fit_check': advice.fit_check, 'purchase_adjustment': advice.adjustment, 'quip': advice.quip(it),
                 'similarity': round(sim, 3),
             }))
 
@@ -480,6 +480,7 @@ class FeedEngine:
             row = {
                 'id': it['id'], 'listing_key': lk, 'title': it['title'], 'brand': it['brand'],
                 'price': it['price'], 'size': it['size'], 'category': it['category'],
+                'fit_check': fit_advice(it).fit_check,
                 'photo': it['photo'], 'url': it['url'], 'board': info['board'], 'saved_at': info['saved_at'],
             }
             prospected_items.append(row)

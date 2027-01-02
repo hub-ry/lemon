@@ -6,6 +6,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from lemon_app.big_brother import fit_advice
 from lemon_app.config import SSL_CTX, TEXT_MODEL
 from lemon_app.discovery_ops import suggest_outfit_recipes
 from lemon_app.filters import SYSTEM_PROMPT
@@ -199,6 +200,7 @@ def get_or_build_snapshot(providers, item_id, check_live=True):
             'price': it['price'], 'category': it['category'], 'deal': it.get('deal'),
             'url': it['url'], 'photo': it['photo'],
             'prospected': p_info is not None,
+            'fit_check': fit_advice(it).fit_check,
             'board': p_info['board'] if p_info else default_board,
         },
         'verdict': verdict,
