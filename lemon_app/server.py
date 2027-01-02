@@ -57,6 +57,7 @@ class LemonApp:
     def reload_catalog(self):
         with self.lock:
             self.catalog.reload()
+            self.feed = FeedEngine(self.catalog, self.store, self.style_cfg)
             restore_reviews(self.providers)
         return {'ok': True, 'total_items': len(self.catalog.items), 'cohorts': self.catalog.cohorts}
 
@@ -120,6 +121,8 @@ def make_handler(app: LemonApp):
                 return self._json({'items': app.catalog.get_flagged_items()})
             if path == '/api/threads':
                 return self._json({'threads': app.store.get_threads()})
+            if path == '/api/boards':
+                return self._json(app.feed.boards.describe())
             if path == '/api/feed':
                 q = qs.get('q', [''])[0]
                 cat = qs.get('category', [''])[0]
@@ -184,7 +187,7 @@ def make_handler(app: LemonApp):
             if path.startswith('/photo/closet/'):
                 return self._send_file(CLOSET_DIR / Path(path).name)
             if path.startswith('/photo/inspo/'):
-                for item in app.catalog.inspo:
+                for item in [*app.catalog.inspo, *app.feed.boards.photos.values()]:
                     if item['photo'] == path:
                         return self._send_file(item['path'])
                 return self.send_error(HTTPStatus.NOT_FOUND)
@@ -214,6 +217,19 @@ def make_handler(app: LemonApp):
                 return
             path = urlparse(self.path).path
             body = self._read_body()
+            if path in ('/api/boards', '/api/boards/select'):
+                try:
+                    with app.lock:
+                        if path == '/api/boards':
+                            app.feed.boards.add(body.get('url'))
+                        else:
+                            app.feed.boards.select(body.get('urls'))
+                        return self._json(app.feed.boards.describe())
+                except ValueError as exc:
+                    return self._json({'error': str(exc)}, HTTPStatus.BAD_REQUEST)
+                except Exception:
+                    return self._json({'error': 'Could not import this board. Check Pinterest access and try again.'},
+                                      HTTPStatus.BAD_GATEWAY)
             if path.startswith('/api/snapshot/'):
                 sid = path.split('/')[-1]
                 if not sid.isdigit() or int(sid) not in app.catalog.by_id:

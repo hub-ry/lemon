@@ -30,6 +30,7 @@ class ProspectStore:
         with self._connect() as db:
             db.execute('PRAGMA journal_mode=WAL')
             db.execute('PRAGMA synchronous=NORMAL')
+            db.execute('CREATE TABLE IF NOT EXISTS pinterest_boards (url TEXT PRIMARY KEY, enabled INTEGER DEFAULT 1)')
             db.execute("""
                 CREATE TABLE IF NOT EXISTS prospects (
                     listing_key TEXT PRIMARY KEY,
@@ -348,3 +349,17 @@ class ProspectStore:
     def get_sold_keys(self):
         with self._connect() as db:
             return {r[0] for r in db.execute("SELECT listing_key FROM listing_status WHERE status = 'sold'").fetchall()}
+
+    def board_choices(self):
+        with self._connect() as db:
+            return {url: bool(enabled) for url, enabled in db.execute(
+                'SELECT url, enabled FROM pinterest_boards ORDER BY rowid')}
+
+    def add_board(self, url):
+        with self._connect() as db:
+            db.execute('INSERT OR IGNORE INTO pinterest_boards(url) VALUES (?)', (url,))
+
+    def select_boards(self, urls):
+        with self._connect() as db:
+            db.execute('UPDATE pinterest_boards SET enabled=0')
+            db.executemany('UPDATE pinterest_boards SET enabled=1 WHERE url=?', [(url,) for url in urls])

@@ -5,6 +5,7 @@ import hashlib
 import numpy as np
 
 from lemon_app.big_brother import fit_advice, purchase_advice, within_budget
+from lemon_app.boards import DiscoverBoards
 from lemon_app.config import DEFAULT_STYLE_CONFIG, LENS_CROP_DIR
 from lemon_app.discovery_ops import (
     CATEGORY_PRICE_CAPS,
@@ -31,8 +32,11 @@ class FeedEngine:
         self.store = store
         self.style_cfg = style_cfg
         self.lens_queries = {}
+        self.boards = DiscoverBoards(catalog, store)
 
     def _get_inspo_vec(self, inspo_id):
+        if inspo_id in self.boards.photos:
+            return self.boards.vectors[inspo_id], self.boards.photos[inspo_id]['label']
         if inspo_id not in self.catalog.inspo_by_id:
             return None, None
         if self.catalog.inspo_vecs is None:
@@ -216,7 +220,10 @@ class FeedEngine:
         mode = it.get('embedding_mode', 'raw')
         inspo_sim = float(self.catalog.inspo_affinity[it['id']]) if it['id'] < len(self.catalog.inspo_affinity) else 0.0
         # The vote model learned to reward higher prices. Apply value only in purchase_advice.
+        if self.boards.legacy:
+            inspo_sim = 0.0
         score = combine_rank_score(it['taste_score'], inspo_sim, 0.0, self.catalog.rank_weights)
+        score += float(self.boards.bias[it['id']])
         if ctx['click_mat'] is not None:
             click_modes = ctx.get('click_modes')
             if click_modes is None:
