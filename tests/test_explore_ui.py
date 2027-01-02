@@ -24,6 +24,11 @@ def test_explore_layout_and_actions(demo_client, width):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert pins.first.bounding_box()['y'] == pins.nth(1).bounding_box()['y']
 
+        if width > 600:
+            pins.first.hover()
+            button = pins.first.locator('.prospect-btn')
+            assert button.evaluate("el => getComputedStyle(el).backgroundColor.startsWith('rgba(')")
+
         page.locator('#filtersBtn').click()
         page.locator('#maxPriceSel').select_option('80')
         page.keyboard.press('Escape')

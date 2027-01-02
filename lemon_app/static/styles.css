@@ -131,9 +131,9 @@
   .pin-frame:hover img { filter: brightness(.93); }
   .pin-frame .prospect-btn {
     position: absolute; top: 12px; right: 12px; padding: 10px 15px; border: 0; border-radius: 20px;
-    background: var(--lemon); color: #151515; font: bold 14px Arial, sans-serif;
+    background: rgb(239 232 75 / 65%); color: #151515; font: bold 14px Arial, sans-serif;
   }
-  .pin-frame .prospect-btn.saved { background: #181818; color: white; }
+  .pin-frame .prospect-btn.saved { background: rgb(24 24 24 / 65%); color: white; }
   @media (hover: hover) {
     .pin-frame:not(:hover):not(:focus-within) .prospect-btn { opacity: 0; }
   }
