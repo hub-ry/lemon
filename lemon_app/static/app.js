@@ -28,7 +28,7 @@ async function api(url, opts) {
 }
 
 let LAST_FEED_IDS = [];
-let PEAK_DATA = null;
+let peakPending = false;
 
 function setView(v) {
   VIEW = v;
@@ -170,7 +170,7 @@ async function loadFeed() {
   document.getElementById('filtersBtn').classList.toggle('filtered', maxP !== 'bands' || strict === '0' || cohort !== 'all');
   const data = await api('/api/feed?' + params);
   if (request !== feedRequest) return;
-  LAST_FEED_IDS = (data.items || []).slice(0, 24).map(it => it.id);
+  LAST_FEED_IDS = (data.items || []).map(it => it.id);
   document.getElementById('navProspects').title = data.prospect_count ? `Saved (${data.prospect_count})` : 'Saved';
   document.getElementById('navGems').textContent = data.gems_count ? `Hidden Gems (${data.gems_count})` : 'Hidden Gems';
   document.getElementById('navFlagged').textContent = data.flagged_count ? `Flagged (${data.flagged_count})` : 'Flagged';
@@ -188,40 +188,37 @@ async function loadFeed() {
 
 async function loadPeakOutfits(forceRegen = false) {
   const el = document.getElementById('view-peak');
-  if (PEAK_DATA && !forceRegen) {
-    renderPeakOutfits(PEAK_DATA);
-    return;
-  }
+  if (peakPending || (!forceRegen && el.querySelector('.peak-card'))) return;
+  peakPending = true;
   const backendSel = document.getElementById('peakBackendSel');
   const backend = backendSel ? backendSel.value : 'nb_pro';
-  el.innerHTML = `
-    <div class="peak-head">
-      <h2>Peak Outfits</h2>
-      <span style="color:var(--muted);font:14px var(--serif)">Composing 3 peak looks from your current page + closet and rendering full-body on studio mannequins (~15s)...</span>
-    </div>
-    <div class="section-box"><div class="shimmer" style="margin:0 auto"><div class="spinner"></div>Styling and rendering peak looks...</div></div>`;
-  const res = await api('/api/peak_outfits', {
-    method: 'POST',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ item_ids: LAST_FEED_IDS, max_outfits: 3, render: true, backend }),
-  });
-  PEAK_DATA = res;
-  renderPeakOutfits(res);
+  el.innerHTML = '<div class="shimmer" role="status"><div class="spinner"></div>Putting looks together…</div>';
+  try {
+    const res = await api('/api/peak_outfits', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ item_ids: LAST_FEED_IDS, max_outfits: 3, render: true, backend }),
+    });
+    renderPeakOutfits(res, backend);
+  } catch {
+    renderPeakOutfits({error: 'Could not load outfits. Try again.'}, backend);
+  } finally {
+    peakPending = false;
+  }
 }
 
-function renderPeakOutfits(res) {
+function renderPeakOutfits(res, backend) {
   const el = document.getElementById('view-peak');
   const outfits = (res && res.outfits) || [];
   const head = `
     <div class="peak-head">
       <h2>Peak Outfits</h2>
-      <span style="color:var(--muted);font:14px var(--serif)">Best full-body looks from the current Explore page + your closet (including all-catalog looks).</span>
       <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
-        <select id="peakBackendSel" class="sub-select">
-          <option value="nb_pro">NB Pro (best lookbook)</option>
-          <option value="bfl_4b">FLUX.2 4B (fast)</option>
+        <select id="peakBackendSel" class="sub-select" aria-label="Render model">
+          <option value="nb_pro">NB Pro</option>
+          <option value="bfl_4b" ${backend === 'bfl_4b' ? 'selected' : ''}>FLUX.2 4B</option>
         </select>
-        <button class="restyle-btn" data-action="regen-peak">Generate new looks</button>
+        <button class="restyle-btn" data-action="regen-peak">New looks</button>
       </div>
     </div>`;
   if (!outfits.length) {
@@ -233,12 +230,14 @@ function renderPeakOutfits(res) {
       <div class="peak-stage">
         ${o.mannequin_url
           ? `<img src="${o.mannequin_url}" alt="${esc(o.title)}">`
-          : `<div class="shimmer">${esc(o.render_error || 'Preview unavailable')}</div>`}
+          : `<div class="peak-fallback" title="${esc(o.render_error || 'Preview unavailable')}">
+              ${[...o.items, ...o.closet_items].map(it => `<img src="${esc(it.photo)}" alt="${esc(it.title || it.name)}">`).join('')}
+            </div>`}
       </div>
       <div class="peak-body">
         <div class="peak-title-row">
           <h3>${esc(o.title)}</h3>
-          <span class="pill ${o.uses_closet ? 'MAYBE' : 'BUY'}">${o.uses_closet ? '+ Closet' : 'All-Catalog'} · ${fmtPrice(o.total_price)}</span>
+          <strong>${fmtPrice(o.total_price)}</strong>
         </div>
         <p style="margin:0;font-size:14px;color:var(--muted)">${esc(o.note)}</p>
         <div class="peak-pieces">
