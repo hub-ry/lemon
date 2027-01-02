@@ -148,6 +148,8 @@ def make_handler(app: LemonApp):
                 return self._json(app.feed.get_blind_queue(cohort_id=qs.get('cohort', [''])[0], max_price=max_price))
             if path == '/api/cohort_metrics':
                 return self._json(app.feed.get_cohort_metrics(cohort_id=qs.get('cohort', [''])[0]))
+            if path == '/api/peak_outfits':
+                return self._json(app.providers.peak_gallery())
             if path == '/api/closet':
                 return self._json(app.feed.get_closet_and_profile())
             if path.startswith('/api/snapshot/'):

@@ -1,6 +1,7 @@
 """SQLite persistence for prospects, dismissed items, threads, sessions, and cohort votes."""
 from contextlib import contextmanager
 import hashlib
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -101,6 +102,42 @@ class ProspectStore:
                         'INSERT INTO threads(slug, emoji, name, keywords, vibe_note, created_at) VALUES (?,?,?,?,?,?)',
                         (t['slug'], t['emoji'], t['name'], t['keywords'], t['vibe_note'], now),
                     )
+
+    def init_peak_gallery(self, cache):
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS peak_runs (
+                    id INTEGER PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    lead_keys TEXT NOT NULL,
+                    outfits TEXT NOT NULL
+                )
+            """)
+            # Older renders shared one directory with single-item try-ons.
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='earlier_renders'").fetchone():
+                db.execute('CREATE TABLE earlier_renders (filename TEXT PRIMARY KEY, modified REAL NOT NULL)')
+                db.executemany('INSERT INTO earlier_renders VALUES (?, ?)', (
+                    (p.name, p.stat().st_mtime) for p in cache.glob('*.png')
+                    if re.fullmatch(r'[0-9a-f]{18}\.png', p.name) and p.is_file()
+                ))
+
+    def save_peak_run(self, keys, outfits):
+        with self._connect() as db:
+            db.execute('INSERT INTO peak_runs(created_at, lead_keys, outfits) VALUES (?, ?, ?)',
+                       (utc_now(), json.dumps(keys), json.dumps(outfits)))
+
+    def peak_leads(self):
+        with self._connect() as db:
+            rows = db.execute('SELECT lead_keys FROM peak_runs ORDER BY id')
+            return [key for row in rows for key in json.loads(row[0])]
+
+    def peak_gallery(self):
+        with self._connect() as db:
+            rows = db.execute('SELECT outfits FROM peak_runs ORDER BY id DESC')
+            outfits = [outfit for row in rows for outfit in json.loads(row[0])]
+            earlier = [row[0] for row in db.execute('SELECT filename FROM earlier_renders ORDER BY modified DESC')]
+        return outfits, earlier
 
     def get_prospects_map(self):
         with self._connect() as db:

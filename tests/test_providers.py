@@ -238,3 +238,34 @@ def test_closet_renders_prospects_with_owned_pieces(demo_client, monkeypatch):
     assert demo_client.post('/api/mannequin', data) == {'ok': True, 'ids': [0], 'closet_ids': ['tech_black_pants']}
     demo_client.post('/api/unprospect', {'listing_key': 'demo:1'})
     assert not demo_client.post('/api/mannequin', data)['ok']
+
+
+def test_peak_gallery_survives_restart_and_catalog_changes(demo_client, upstream):
+    from lemon_app.server import LemonApp
+
+    app = demo_client.app
+    choice = {'item_ids': [0, 3], 'max_outfits': 1, 'render': False}
+    assert demo_client.get('/api/peak_outfits')['outfits'] == []
+    first = demo_client.post('/api/peak_outfits', choice)['outfits']
+    restarted = LemonApp(demo=True, db_path=app.store.db_path, demo_dir=app.providers.mannequin_cache.parent)
+    app.providers = restarted.providers
+    assert demo_client.get('/api/peak_outfits')['outfits'] == first
+    second = demo_client.post('/api/peak_outfits', choice)['outfits']
+    assert second[0]['items'][0]['id'] == 3
+    assert demo_client.get('/api/peak_outfits')['outfits'] == second + first
+    del app.providers.catalog.by_key['demo:1']
+    unavailable = demo_client.get('/api/peak_outfits')['outfits'][1]['items'][0]
+    assert unavailable['id'] is None and not unavailable['photo']
+    assert not upstream.calls
+
+
+def test_prior_renders_stay_separate_from_new_try_ons(tmp_path):
+    from lemon_app.server import LemonApp
+
+    folder = tmp_path / 'imgs' / 'mannequins'
+    folder.mkdir(parents=True)
+    (folder / 'abcdef123456789000.png').write_bytes(b'prior')
+    for _ in range(2):
+        app = LemonApp(demo=True, db_path=tmp_path / 'db.sqlite', demo_dir=folder.parent)
+        assert app.providers.peak_gallery()['earlier_renders'] == ['/photo/mannequin/abcdef123456789000.png']
+        (folder / 'abcdef123456789001.png').write_bytes(b'new')

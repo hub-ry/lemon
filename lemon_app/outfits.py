@@ -83,7 +83,7 @@ def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, bac
     catalog = providers.catalog
     hidden = providers.store.get_dismissed_set() | providers.store.get_sold_keys()
     # Prefer unused layers from the whole page before repeating the oldest ones.
-    history = providers.peak_history
+    history = providers.store.peak_leads()
     recency = {key: index for index, key in enumerate(history)}
     pool = []
     for card in pool_items:
@@ -207,7 +207,6 @@ def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, bac
     if not keys:
         return {'ok': False, 'error': 'Try including tops or jackets in Explore.', 'outfits': []}
     plans = [choices[key] for key in keys]
-    providers.peak_history = [key for key in history if key not in keys] + keys
 
     def build_card(p):
         items_meta = []
@@ -246,4 +245,5 @@ def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, bac
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(plans))) as pool_exec:
         outfits = list(pool_exec.map(build_card, plans))
+    providers.store.save_peak_run(keys, outfits)
     return {'ok': True, 'outfits': outfits}

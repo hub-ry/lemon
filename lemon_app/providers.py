@@ -19,7 +19,6 @@ class VisionProviders:
         snapshot_cache=SNAPSHOT_CACHE, mannequin_cache=MANNEQUIN_CACHE,
     ):
         self.catalog = catalog
-        self.peak_history = []
         self.store = store
         self.style_cfg = style_cfg
         self.api_key = api_key
@@ -29,6 +28,26 @@ class VisionProviders:
         self.mannequin_cache = Path(mannequin_cache)
         self.snapshot_cache.mkdir(parents=True, exist_ok=True)
         self.mannequin_cache.mkdir(parents=True, exist_ok=True)
+
+        self.store.init_peak_gallery(self.mannequin_cache)
+
+    def peak_gallery(self):
+        outfits, earlier = self.store.peak_gallery()
+        for outfit in outfits:
+            # Catalog positions can change when cohorts are reloaded.
+            for item in outfit['items']:
+                current = self.catalog.by_key.get(item['listing_key'])
+                item['id'] = current['id'] if current else None
+                item['photo'] = current['photo'] if current else None
+            for piece in outfit['closet_items']:
+                current = self.catalog.closet_by_id.get(piece['id'])
+                piece['photo'] = current['photo'] if current else None
+            url = outfit.get('mannequin_url')
+            if url and not (self.mannequin_cache / Path(url).name).is_file():
+                outfit['mannequin_url'] = None
+        saved = {o['mannequin_url'] for o in outfits}
+        images = [f'/photo/mannequin/{name}' for name in earlier if (self.mannequin_cache / name).is_file()]
+        return {'outfits': outfits, 'earlier_renders': [url for url in images if url not in saved]}
 
     def suggest_closet_pairings(self, item):
         return suggest_closet_pairings(self.catalog, item)
