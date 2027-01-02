@@ -16,6 +16,7 @@ from lemon_app.discovery_ops import (
     parse_nudge,
     search_patterns,
 )
+from lemon_app.requests_queue import same_link
 
 PHOTO_QUALITY_CUTOFF = 0.68
 CLICK_DECAY = 0.78
@@ -166,7 +167,7 @@ class FeedEngine:
         is_low_q = pq < PHOTO_QUALITY_CUTOFF
         if ctx['gems_only'] and (not is_low_q or it['taste_score'] <= 0):
             return False, None
-        if not ctx['gems_only'] and ctx['seed_vec'] is None and not ctx['board'] and is_low_q:
+        if not ctx['gems_only'] and ctx['seed_vec'] is None and not ctx['board'] and not ctx['request'] and is_low_q:
             return False, None
         if ctx['hide_pants'] and it['category'] == 'pants':
             return False, None
@@ -180,7 +181,8 @@ class FeedEngine:
             return False, None
         if cohort not in ('', 'all', 'fresh', 'archive') and it.get('cohort') != cohort:
             return False, None
-        if ctx['eff_category'] and it['category'] != ctx['eff_category']:
+        direct = ctx['link'] and same_link(it.get('url'), ctx['link'])
+        if not direct and ctx['eff_category'] and it['category'] != ctx['eff_category']:
             return False, None
         cap = effective_max_price(it['category']) if ctx['use_bands'] else ctx['eff_max_price']
         if not within_budget(it, cap):
@@ -195,9 +197,20 @@ class FeedEngine:
             return False, None
         exact_hits = sum(1 for w in ctx['include_terms'] if w in hay)
         exp_hits = sum(1 for w in ctx['expanded_terms'] if w in hay)
-        if any(not pattern.search(hay) for pattern in ctx['search_patterns']):
+        patterns = ctx['search_patterns']
+        hits = sum(bool(pattern.search(hay)) for pattern in patterns)
+        similar = False
+        if ctx['link']:
+            similar = not direct
+        elif hits < len(patterns):
+            if not ctx['request']:
+                return False, None
+            similar = True
+        elif ctx['request'] and not patterns and not ctx['has_constraints']:
             return False, None
-        return True, (pq, exact_hits, exp_hits)
+        if similar and not hits and not ctx['eff_category']:
+            return False, None
+        return True, (pq, exact_hits, exp_hits, similar, hits)
 
     def _score_candidate(self, it, ctx, exact_hits, exp_hits):
         """Score a single surviving listing using shared OOF weights or visual-seed similarity."""
@@ -242,7 +255,7 @@ class FeedEngine:
     def query_feed(
         self, q='', category='', max_price=None, price_mode='bands', strict_fit=True,
         seed_id=None, inspo_id='', lens_id='', board='', cohort='all',
-        gems_only=False, hide_pants_default=True, limit=80,
+        gems_only=False, hide_pants_default=True, limit=80, request=None,
     ):
         prospects = self.store.get_prospects_map()
         dismissed = self.store.get_dismissed_set()
@@ -253,11 +266,16 @@ class FeedEngine:
         click_mat, click_w, prospect_mats, click_modes = self._build_session_signals(prospects, positive)
 
         seed = self._resolve_seed(lens_id=lens_id, inspo_id=inspo_id, seed_id=seed_id)
+        if request:
+            q = request['query']
         nudge = parse_nudge(q)
         slot_cat = 'pants' if seed['slot'] == 'pants' else ''
         eff_category = nudge['category'] or category or slot_cat
         eff_max_price = min((p for p in (nudge['max_price'], max_price) if p is not None), default=None)
         ctx = {
+            'request': request,
+            'link': request['text'] if request and request['kind'] == 'link' else '',
+            'has_constraints': any(nudge[k] for k in ('exclude', 'category', 'min_price', 'max_price')),
             'prospects': prospects,
             'dismissed': dismissed,
             'sold_keys': sold_keys,
@@ -273,7 +291,7 @@ class FeedEngine:
             'eff_max_price': eff_max_price,
             'eff_min_price': nudge['min_price'],
             'use_bands': eff_max_price is None and price_mode == 'bands',
-            'hide_pants': hide_pants_default and not eff_category and not q and not board and not gems_only and seed['vec'] is None,
+            'hide_pants': hide_pants_default and not eff_category and not q and not request and not board and not gems_only and seed['vec'] is None,
             'include_terms': nudge['include'],
             'search_patterns': search_patterns(nudge['include']),
             'expanded_terms': nudge['expanded'],
@@ -285,10 +303,11 @@ class FeedEngine:
         }
 
         # The tools badge follows the Gems tab's own price and fit controls.
-        gems_ctx = dict(ctx, gems_only=True, board='', seed_vec=None, cohort='all',
+        gems_ctx = dict(ctx, gems_only=True, request=None, link='', board='', seed_vec=None, cohort='all',
                         hide_pants=False, eff_category='', eff_min_price=None,
                         eff_max_price=max_price, use_bands=max_price is None and price_mode == 'bands',
                         include_terms=[], expanded_terms=[], search_patterns=[], exclude_terms=[])
+        similar_candidates = []
         gems_count = 0
         candidates = []
         for it in self.catalog.items:
@@ -297,7 +316,7 @@ class FeedEngine:
             ok, match = self._passes_feed_filters(it, ctx)
             if not ok:
                 continue
-            pq, exact_hits, exp_hits = match
+            pq, exact_hits, exp_hits, similar, hits = match
             advice = purchase_advice(it)
             if strict_fit and advice.misfit and not board and cohort != 'archive':
                 continue
@@ -305,7 +324,10 @@ class FeedEngine:
             rank_score += advice.adjustment * (0.15 if ctx['views'] is not None else 1.0)
             lk = it['listing_key']
             p_info = prospects.get(lk)
-            candidates.append((rank_score - penalties.get(lk, 0), {
+            target = similar_candidates if similar else candidates
+            if similar:
+                rank_score += hits
+            target.append((rank_score - penalties.get(lk, 0), {
                 'id': it['id'], 'listing_key': lk, 'source': it['source'],
                 'title': it['title'], 'brand': it['brand'], 'size': it['size'],
                 'price': it['price'], 'category': it['category'], 'deal': it.get('deal'),
@@ -340,6 +362,8 @@ class FeedEngine:
         return {
             'total': len(candidates),
             'items': ranked_items,
+            'request': request,
+            'similar': [row for _, row in sorted(similar_candidates, key=lambda x: -x[0])[:20]],
             'seed': seed['label'],
             'lens_mode': seed['lens_mode'],
             'lens_crop_url': seed['crop_url'],

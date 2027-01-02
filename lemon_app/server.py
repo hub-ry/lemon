@@ -26,6 +26,7 @@ from lemon_app.config import (  # noqa: E402
 from lemon_app.critic import restore_reviews  # noqa: E402
 from lemon_app.providers import VisionProviders  # noqa: E402
 from lemon_app.ranking import FeedEngine  # noqa: E402
+from lemon_app.requests_queue import RequestQueue  # noqa: E402
 from lemon_app.storage import ProspectStore  # noqa: E402
 
 
@@ -41,6 +42,7 @@ class LemonApp:
         self.feed = FeedEngine(self.catalog, self.store, self.style_cfg)
         # Demo verdicts and renders must never land in the real caches.
         demo_cache = Path(demo_dir or ROOT / '.cache/demo_images')
+        self.requests = RequestQueue((demo_cache if demo else ROOT / '.cache') / 'grokbot/requests')
         cache_dirs = {'snapshot_cache': demo_cache / 'snapshots', 'mannequin_cache': demo_cache / 'mannequins'} if demo else {}
         self.providers = VisionProviders(
             self.catalog,
@@ -123,7 +125,14 @@ def make_handler(app: LemonApp):
                 return self._json({'threads': app.store.get_threads()})
             if path == '/api/boards':
                 return self._json(app.feed.boards.describe())
+            if path == '/api/requests':
+                return self._json({'requests': app.requests.recent()})
             if path == '/api/feed':
+                key = qs.get('request_id', [''])[0]
+                try:
+                    request = app.requests.get(key) if key else None
+                except ValueError as exc:
+                    return self._json({'error': str(exc)}, HTTPStatus.BAD_REQUEST)
                 q = qs.get('q', [''])[0]
                 cat = qs.get('category', [''])[0]
                 mp_raw = qs.get('max_price', [''])[0]
@@ -138,7 +147,7 @@ def make_handler(app: LemonApp):
                 seed_raw = qs.get('seed_id', [''])[0]
                 seed_id = int(seed_raw) if seed_raw.isdigit() else None
                 return self._json(app.feed.query_feed(
-                    q=q, category=cat, max_price=max_price, price_mode=price_mode,
+                    q=q, request=request, category=cat, max_price=max_price, price_mode=price_mode,
                     strict_fit=strict_fit, seed_id=seed_id,
                     inspo_id=qs.get('inspo_id', [''])[0], lens_id=qs.get('lens_id', [''])[0],
                     board=qs.get('board', [''])[0],
@@ -265,6 +274,13 @@ def make_handler(app: LemonApp):
             if path == '/api/threads/delete':
                 app.store.delete_thread(body.get('slug', ''))
                 return self._json({'ok': True})
+            if path == '/api/requests':
+                try:
+                    record = app.requests.submit(body.get('text'))
+                except ValueError as exc:
+                    return self._json({'error': str(exc)}, HTTPStatus.BAD_REQUEST)
+                app.store.log_session(record['text'], '', None)
+                return self._json(record)
             if path == '/api/session':
                 app.store.log_session(body.get('preface', ''), body.get('category', ''), body.get('max_price'))
                 return self._json({'ok': True})
