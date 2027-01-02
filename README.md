@@ -8,17 +8,20 @@ Under the hood, it's a local Python and SQLite web app that scores Depop, Vinted
 
 ## Results
 
-On a frozen cross-marketplace blind cohort (trained on 1,292 Depop/Vinted votes, evaluated with zero retraining on 1,894 unseen Grailed listings; 171 likes, 9.0% base rate):
+I trained on 1,292 Depop and Vinted votes and rated 1,894 Grailed listings blind. I liked 171 (9.0%). These are the December 29 scores before the current fit, condition and feedback changes.
 
-| Ranker | ROC-AUC | Likes@20 | Likes@50 | Outerwear in top 30 |
+| Ranker | ROC-AUC (95% bootstrap CI) | Likes@20 | Likes@50 | Outerwear in top 30 |
 |---|---:|---:|---:|---:|
-| Full ranker (taste + inspo + deal, OOF weights) | 0.817 | **17/20** | **36/50** | 25/30 |
-| Full ranker + diversity reranking (live Explore) | - | 16/20 | 27/50 | **8/30** |
-| MODA (fashion-tuned SigLIP) | **0.818** | **17/20** | 33/50 | 25/30 |
-| Vanilla SigLIP | 0.804 | 15/20 | 30/50 | 25/30 |
-| Random baseline | 0.500 | 1.8/20 | 4.5/50 | - |
+| Full ranker (taste, inspiration and price) | 0.817 (0.781 to 0.853) | 17/20 | 36/50 | 25/30 |
+| Full ranker with diversity reranking | Top 50 only | 16/20 | 27/50 | 8/30 |
+| MODA | 0.818 (0.782 to 0.853) | 17/20 | 33/50 | 25/30 |
+| Vanilla SigLIP | 0.804 (0.766 to 0.841) | 15/20 | 30/50 | 25/30 |
 
-End-to-end live feed latency (`GET /api/feed?max_price=bands` on 3,221 listings, 1,000 requests): **20.1 ms p50** sequential, **54.5 req/s** across 8 concurrent workers with zero errors. Vectorized reranking scales to 10K items in 16.8 ms p50 (147 ms at 100K).
+MODA alone edged out the full ranker on ROC-AUC. The paired difference (full minus MODA) was -0.0007, with a 95% interval from -0.0085 to +0.0075. The difference against vanilla SigLIP was +0.0137 (+0.0055 to +0.0221). I keep the extra stages so I can steer the feed with visual references, account for price and make room for other categories. That last step cut outerwear from 25 to 8 of the first 30, at a cost of nine likes in the first 50. The top counts describe this sample only.
+
+[Evaluation code](discovery_lab/blind_results.py) uses 5,000 paired bootstrap resamples (seed 7), drawing with replacement within likes and passes. Intervals hold the fitted models fixed and describe listing variation for one person. They do not measure variation across shoppers or retraining runs.
+
+The photos, embeddings and votes stay private. With the original local files mounted, run `python3 -m discovery_lab.blind_results`. A clean checkout can check the calculation with synthetic tied scores using `python3 -m pytest -q discovery_lab/test_blind_results.py`. It cannot reproduce the personal scores without the private inputs.
 
 ## Run locally
 
