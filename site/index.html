@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lemon / Overview</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="ui/lemon-mark.js"></script>
+</head>
+<body class="ry-light">
+<div class="ry-page">
+<header class="ry-head">
+  <h1><a href="index.html"><lemon-mark></lemon-mark> Lemon</a></h1>
+  <nav aria-label="Lemon"><a href="index.html" aria-current="page">Overview</a> <span aria-hidden="true">/</span> <a href="outfits.html">Outfits</a> <span aria-hidden="true">/</span> <a href="architecture.html">Architecture</a> <span aria-hidden="true">/</span> <a href="https://github.com/hub-ry/lemon">Code ↗</a></nav>
+</header>
+<main>
+<section class="hero">
+  <div>
+    <span class="number">Personal project / Secondhand clothing</span>
+    <h2>Would I actually wear this?</h2>
+    <p>I built Lemon because I want to buy fewer clothes and get more wear out of each one. It learns what I like, checks the seller’s measurements, and shows how a piece might work with clothes I already own.</p>
+    <p><a href="outfits.html">Browse 14 generated outfits →</a></p>
+  </div>
+  <figure>
+    <div class="trio">
+      <a href="outfits.html#look-1"><img src="img/look-1.jpg" alt="Black shell and tartan scarf"></a>
+      <a href="outfits.html#look-4"><img src="img/look-4.jpg" alt="Cream puffer and cargo pants"></a>
+      <a href="outfits.html#look-2"><img src="img/look-2.jpg" alt="Faded brown hoodie and wide trousers"></a>
+    </div>
+    <figcaption>Peak Outfits · AI previews based on secondhand listings.</figcaption>
+  </figure>
+</section>
+<section class="pair">
+  <div><span class="number">01 / The feed</span><h3>A size 34 can still be too short.</h3></div>
+  <div><p>For pants I look for a 34-inch waist and at least a 33-inch inseam. If the seller only lists the waist, Lemon keeps the pair in the running and drafts a message asking for the missing measurement. I decide whether to send it.</p>
+  <p>Big Brother is the part of Lemon that weighs fit, condition and price alongside visual taste. A great photo can only help so much if the pants won’t fit.</p>
+  <p><a href="architecture.html">Follow a listing through Lemon →</a></p></div>
+</section>
+<section class="pair">
+  <div><span class="number">02 / Blind evaluation</span><h3>How well did it predict my likes?</h3>
+  <p>I trained the models on 1,292 Depop and Vinted votes, then rated 1,894 Grailed listings without seeing the scores. I liked 171 of them.</p>
+  <p>MODA alone effectively tied the full ranker. I keep the extra stages because they let me steer recommendations with inspiration photos and price, then trade some accuracy for a wider mix of clothes.</p></div>
+  <div><table class="ry-metrics"><thead><tr><th>Ranker</th><th>ROC-AUC</th><th>95% interval</th><th>Likes in 50</th></tr></thead>
+  <tbody>
+  <tr><td>MODA</td><td>0.818</td><td>0.782–0.853</td><td>33</td></tr>
+  <tr><td>Full ranker</td><td>0.817</td><td>0.781–0.853</td><td>36</td></tr>
+  <tr><td>SigLIP</td><td>0.804</td><td>0.766–0.841</td><td>30</td></tr>
+  </tbody></table>
+  <small>December 29 evaluation, before the current fit and feedback changes. Across 5,000 paired bootstrap samples, the 95% interval for full minus MODA was −0.0085 to +0.0075. These are one person’s preferences.</small>
+  <p>With diversity turned on, outerwear fell from 25 to 8 of the first 30 listings. My likes in the first 50 fell from 36 to 27.</p></div>
+</section>
+</main>
+<footer>By <a href="https://ryhub.dev/">Ryan Hubbart</a> · <a href="https://github.com/hub-ry/lemon">Source code</a></footer>
+</div>
+</body>
+</html>

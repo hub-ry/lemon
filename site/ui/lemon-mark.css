@@ -1,0 +1,31 @@
+lemon-mark {
+  display: inline-block;
+  width: 1.2em;
+  vertical-align: -.15em;
+  transform: rotate(-8deg);
+  transition: transform .25s ease;
+}
+lemon-mark svg {
+  display: block;
+  width: 100%;
+}
+lemon-mark[pose="1"] {
+  transform: rotate(12deg);
+}
+lemon-mark[pose="2"] {
+  transform: rotate(-18deg);
+}
+lemon-mark:is(:hover, [pose="1"]) .eye {
+  transform: scaleY(.15);
+  transform-origin: center;
+  transform-box: fill-box;
+}
+lemon-mark[pose="2"] .smile {
+  display: none;
+}
+lemon-mark:not([pose="2"]) .o {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  lemon-mark { transition: none; }
+}

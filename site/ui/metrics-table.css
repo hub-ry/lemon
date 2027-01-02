@@ -1,0 +1,23 @@
+.ry-metrics {
+  width: 100%;
+  max-width: 62ch;
+  border-collapse: collapse;
+  margin: 14px 0 4px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.ry-metrics th,
+.ry-metrics td {
+  padding: 6px 10px 6px 0;
+  border-bottom: 1px solid var(--rule, #d4ccc0);
+  text-align: right;
+}
+.ry-metrics th:first-child,
+.ry-metrics td:first-child {
+  text-align: left;
+}
+.ry-metrics th {
+  font-weight: normal;
+  color: var(--muted, #42364f);
+  border-bottom-color: #ada596;
+}
