@@ -199,3 +199,28 @@ def test_search_requires_color_and_garment_over_stale_category(demo_client):
     assert keys(demo_client.get(path)) == ['demo:5']
     app.catalog.by_key['demo:5']['title'] = 'Blue flannel shirt'
     assert not keys(demo_client.get(path))
+
+
+def test_lens_keeps_original_even_when_crop_says_pants(demo_client, monkeypatch, tmp_path):
+    import base64
+    from pathlib import Path
+
+    from discovery_lab import lens
+    from lemon_app import ranking
+
+    app = demo_client.app
+    item = app.catalog.by_id[0]
+    monkeypatch.setattr(ranking, 'LENS_CROP_DIR', tmp_path)
+    monkeypatch.setattr(lens, 'segment_garment', lambda image, slot: (
+        image.crop((0, 0, 50, 50)), {'segmented': True, 'slot': 'pants'}))
+    monkeypatch.setattr(lens, '_encode_pil_batch', lambda images: app.catalog.vectors[
+        [1 if image.width == 50 else 0 for image in images]])
+    source = base64.b64encode(Path(item['path']).read_bytes()).decode()
+    response = demo_client.post('/api/lens', {'image': 'data:image/jpeg;base64,' + source})
+    path = '/api/feed?lens_id=' + response['lens_id']
+    assert keys(demo_client.get(path))[0] == 'demo:1'
+    assert 'demo:1' not in keys(demo_client.get(path + '&max_price=40'))
+    item['in_size_ok'] = False
+    assert 'demo:1' not in keys(demo_client.get(path))
+    assert 'demo:1' in keys(demo_client.get(path + '&strict_fit=0'))
+    assert not demo_client.get(path + '&max_price=1')['items']

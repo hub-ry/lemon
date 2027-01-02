@@ -929,25 +929,34 @@ document.getElementById('lensFileInput').addEventListener('change', async e => {
   const btn = document.getElementById('lensUploadBtn');
   btn.setAttribute('aria-busy', 'true');
   btn.disabled = true;
-  const reader = new FileReader();
-  reader.onload = async () => {
-    const res = await api('/api/lens', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ image: reader.result, label: file.name.replace(/\.[^.]+$/, '') }),
+  const status = document.getElementById('lensStatus');
+  status.textContent = 'Matching your photo…';
+  try {
+    if (file.size > 12 * 1024 * 1024) throw Error();
+    const image = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
     });
+    const res = await api('/api/lens', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({image, label: file.name.replace(/\.[^.]+$/, '')}),
+    });
+    if (!res.ok || !res.lens_id) throw Error();
+    status.textContent = '';
+    SEED_ID = null;
+    INSPO_ID = CATEGORY = '';
+    document.getElementById('prefaceInput').value = '';
+    LENS_ID = res.lens_id;
+    setView('explore');
+  } catch {
+    status.textContent = 'Couldn’t match that photo. Try a JPG or PNG under 12 MB and 24 megapixels.';
+  } finally {
     btn.removeAttribute('aria-busy');
     btn.disabled = false;
     e.target.value = '';
-    if (res.ok && res.lens_id) {
-      SEED_ID = null;
-      INSPO_ID = '';
-      LENS_ID = res.lens_id;
-      if (VIEW !== 'explore') setView('explore');
-      else loadFeed();
-    }
-  };
-  reader.readAsDataURL(file);
+  }
 });
 
 document.getElementById('prefaceInput').addEventListener('search', e => {

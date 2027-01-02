@@ -46,18 +46,25 @@ class FeedEngine:
 
     def register_lens_upload(self, data_url, label='Uploaded photo', slot='auto'):
         """Segment garment and encode an uploaded photo for visual search + dynamic brand discovery."""
-        from discovery_lab.lens import encode_image_bytes
+        from discovery_lab.lens import encode_lens_views
 
         raw_b64 = data_url.split(',', 1)[1] if ',' in data_url else data_url
-        raw_bytes = base64.b64decode(raw_b64)
-        vec, cutout_im, seg_meta = encode_image_bytes(raw_bytes, segment=True, slot=slot)
+        if len(raw_b64) > 16 * 1024 * 1024:
+            raise ValueError('Use a photo under 12 MB.')
+        raw_bytes = base64.b64decode(raw_b64, validate=True)
+        views, cutout_im, seg_meta = encode_lens_views(raw_bytes, slot)
+        vec = views[0]
         lid = hashlib.sha256(raw_bytes + slot.encode()).hexdigest()[:12]
         crop_url = None
         if cutout_im is not None:
             crop_path = LENS_CROP_DIR / f'{lid}.png'
             cutout_im.save(crop_path, format='PNG')
             crop_url = f'/photo/lens/{lid}.png'
+        if len(self.lens_queries) >= 32:
+            self.lens_queries.pop(next(iter(self.lens_queries)), None)
         self.lens_queries[lid] = {
+            'views': views,
+            'requested_slot': slot,
             'vec': vec,
             'label': (label or 'Uploaded photo')[:48],
             'crop_url': crop_url,
@@ -92,7 +99,9 @@ class FeedEngine:
                 'label': f"Lens{slot_txt}: {q_entry['label']}",
                 'lens_mode': True,
                 'crop_url': q_entry.get('crop_url'),
-                'slot': slot,
+                'slot': q_entry['requested_slot'],
+                'views': q_entry['views'],
+                'has_crop': bool(q_entry.get('crop_url')),
             }
         if inspo_id:
             iv, ilbl = self._get_inspo_vec(inspo_id)
@@ -159,7 +168,7 @@ class FeedEngine:
             return False, None
         # Never mix already-voted training archive items into default live Explore.
         cohort = ctx['cohort']
-        if it.get('is_training_item') and cohort != 'archive' and not ctx['board'] and ctx['seed_vec'] is None:
+        if it.get('is_training_item') and cohort != 'archive' and not ctx['board']:
             return False, None
         if cohort == 'fresh' and not it.get('is_fresh'):
             return False, None
@@ -192,6 +201,11 @@ class FeedEngine:
         include_terms = ctx['include_terms']
 
         if ctx['seed_vec'] is not None:
+            if ctx['views'] is not None:
+                similarities = ctx['views'] @ vec
+                if ctx['has_crop']:
+                    similarities[-1] -= 0.05
+                return 12 * float(similarities.max()) + 0.04 * it['taste_score']
             seed_mode = ctx.get('seed_mode')
             sim_val = float(vec @ ctx['seed_vec']) if (not seed_mode or it.get('embedding_mode') == seed_mode) else 0.0
             score = sim_val * 4.0 + 0.15 * it['taste_score']
@@ -243,6 +257,8 @@ class FeedEngine:
             'strict_fit': strict_fit,
             'gems_only': gems_only,
             'seed_vec': seed['vec'],
+            'views': seed.get('views'),
+            'has_crop': seed.get('has_crop'),
             'seed_mode': seed.get('embedding_mode'),
             'board': board,
             'cohort': cohort,
@@ -274,7 +290,8 @@ class FeedEngine:
             advice = purchase_advice(it)
             if strict_fit and advice.misfit and not board and cohort != 'archive':
                 continue
-            rank_score = self._score_candidate(it, ctx, exact_hits, exp_hits) + advice.adjustment
+            rank_score = self._score_candidate(it, ctx, exact_hits, exp_hits)
+            rank_score += advice.adjustment * (0.15 if ctx['views'] is not None else 1.0)
             lk = it['listing_key']
             p_info = prospects.get(lk)
             candidates.append((rank_score - penalties.get(lk, 0), {

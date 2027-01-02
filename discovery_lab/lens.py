@@ -4,7 +4,7 @@ from pathlib import Path
 import threading
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 from sklearn.preprocessing import normalize
 
 from lemon_app.config import OUT
@@ -164,6 +164,27 @@ def _encode_pil_batch(pil_images):
         s = siglip_model(xt).pooler_output.cpu().numpy()
         m = moda_model(xt).pooler_output.cpu().numpy()
     return normalize(np.hstack([normalize(s), normalize(m)]))
+
+
+def encode_lens_views(raw_bytes, slot='auto'):
+    """Keep the full frame when the parser guesses the wrong garment."""
+    with Image.open(BytesIO(raw_bytes)) as source:
+        if source.width * source.height > 24_000_000:
+            raise ValueError('Use a photo under 24 megapixels.')
+        image = ImageOps.exif_transpose(source).convert('RGB')
+    views = [image]
+    # Screenshots often include wide, uniform margins around the product.
+    corner = Image.new('RGB', image.size, image.getpixel((0, 0)))
+    box = ImageChops.difference(image, corner).convert('L').point(lambda x: 255 if x > 6 else 0).getbbox()
+    if box and 40 <= box[2] - box[0] and 40 <= box[3] - box[1] and box != (0, 0, *image.size):
+        views.append(image.crop(box))
+    try:
+        crop, meta = segment_garment(image, slot=slot)
+    except Exception:
+        crop, meta = None, {'segmented': False, 'slot': None, 'available_slots': []}
+    if meta['segmented']:
+        views.append(crop)
+    return _encode_pil_batch(views), crop if meta['segmented'] else None, meta
 
 
 def encode_image_bytes(raw_bytes, segment=True, slot='auto'):
