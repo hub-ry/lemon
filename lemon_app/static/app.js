@@ -156,6 +156,15 @@ function openOptions(btn) {
   itemMenu.querySelector('button').focus({preventScroll: true});
 }
 
+let searchCategory = '';
+function highlightCategory(category) {
+  document.querySelectorAll('[data-preset]').forEach(btn => {
+    const active = btn.dataset.preset === (category || 'all');
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
 let feedRequest = 0;
 async function loadFeed() {
   const request = ++feedRequest;
@@ -170,6 +179,8 @@ async function loadFeed() {
   document.getElementById('filtersBtn').classList.toggle('filtered', maxP !== 'bands' || strict === '0' || cohort !== 'all');
   const data = await api('/api/feed?' + params);
   if (request !== feedRequest) return;
+  searchCategory = data.parsed_nudge.category || '';
+  highlightCategory(searchCategory || CATEGORY);
   LAST_FEED_IDS = (data.items || []).map(it => it.id);
   document.getElementById('navProspects').title = data.prospect_count ? `Prospects (${data.prospect_count})` : 'Prospects';
   document.getElementById('navGems').textContent = data.gems_count ? `Hidden Gems (${data.gems_count})` : 'Hidden Gems';
@@ -974,10 +985,9 @@ document.getElementById('strictFit').addEventListener('change', () => { if (VIEW
 
 document.querySelectorAll('.subbar .chip').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.subbar .chip').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    document.querySelectorAll('[data-preset]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
     CATEGORY = btn.dataset.preset === 'all' ? '' : btn.dataset.preset;
+    if (searchCategory && searchCategory !== CATEGORY) document.getElementById('prefaceInput').value = '';
+    highlightCategory(CATEGORY);
     SEED_ID = null;
     loadFeed();
   });

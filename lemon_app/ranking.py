@@ -13,6 +13,7 @@ from lemon_app.discovery_ops import (
     diversify_feed,
     effective_max_price,
     parse_nudge,
+    search_patterns,
 )
 
 PHOTO_QUALITY_CUTOFF = 0.68
@@ -181,7 +182,7 @@ class FeedEngine:
             return False, None
         exact_hits = sum(1 for w in ctx['include_terms'] if w in hay)
         exp_hits = sum(1 for w in ctx['expanded_terms'] if w in hay)
-        if ctx['include_terms'] and exp_hits == 0 and ctx['seed_vec'] is None:
+        if any(not pattern.search(hay) for pattern in ctx['search_patterns']):
             return False, None
         return True, (pq, exact_hits, exp_hits)
 
@@ -233,7 +234,7 @@ class FeedEngine:
         seed = self._resolve_seed(lens_id=lens_id, inspo_id=inspo_id, seed_id=seed_id)
         nudge = parse_nudge(q)
         slot_cat = 'pants' if seed['slot'] == 'pants' else ''
-        eff_category = category or nudge['category'] or slot_cat
+        eff_category = nudge['category'] or category or slot_cat
         eff_max_price = min((p for p in (nudge['max_price'], max_price) if p is not None), default=None)
         ctx = {
             'prospects': prospects,
@@ -251,6 +252,7 @@ class FeedEngine:
             'use_bands': eff_max_price is None and price_mode == 'bands',
             'hide_pants': hide_pants_default and not eff_category and not q and not board and not gems_only and seed['vec'] is None,
             'include_terms': nudge['include'],
+            'search_patterns': search_patterns(nudge['include']),
             'expanded_terms': nudge['expanded'],
             'exclude_terms': nudge['exclude'],
             'click_mat': click_mat,

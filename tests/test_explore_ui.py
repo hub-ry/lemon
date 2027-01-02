@@ -54,6 +54,11 @@ def test_explore_layout_and_actions(demo_client, width):
         page.locator('.nav-btn[data-view="explore"]').click()
         page.keyboard.press('/')
         assert page.locator('#prefaceInput').evaluate('e => e === document.activeElement')
+        page.locator('[data-preset="accessories"]').click()
+        page.locator('#prefaceInput').fill('plaid overshirt')
+        page.locator('#prefaceInput').press('Enter')
+        page.locator('#view-explore .pin[data-category="tops"]').wait_for()
+        assert page.locator('[data-preset="tops"]').get_attribute('aria-pressed') == 'true'
         assert not errors
         browser.close()
 

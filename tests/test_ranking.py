@@ -189,3 +189,13 @@ def test_unsaved_view_demotes_only_after_review_and_save_clears_it(demo_client):
     assert keys(demo_client.get(url))[0] == key
     demo_client.post('/api/unprospect', {'listing_key': key})
     assert keys(demo_client.get(url))[0] == key
+
+
+def test_search_requires_color_and_garment_over_stale_category(demo_client):
+    app = demo_client.app
+    app.catalog.by_key['demo:5']['title'] = 'Black flannel shirt'
+    app.catalog.by_key['demo:7']['title'] = 'Black scarf'
+    path = '/api/feed?category=accessories&q=black+shirt'
+    assert keys(demo_client.get(path)) == ['demo:5']
+    app.catalog.by_key['demo:5']['title'] = 'Blue flannel shirt'
+    assert not keys(demo_client.get(path))

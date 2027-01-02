@@ -5,7 +5,7 @@ CATEGORY_RULES = [
     ('pants', re.compile(r'\b(pants?|trousers?|cargos?|jeans?|denim|slacks|chinos?|joggers?|shorts?)\b', re.I)),
     ('outerwear', re.compile(r'\b(jacket|coat|parka|anorak|bomber|trench|blazer|overcoat|vest|windbreaker|shell|fleece|shearling|sherpa)\b', re.I)),
     ('knits', re.compile(r'\b(sweater|knit|jumper|cardigan|pullover|hoodie|sweatshirt|crewneck|turtleneck|zip[- ]?up)\b', re.I)),
-    ('tops', re.compile(r'\b(shirt|tee|t-shirt|flannel|polo|henley|button|overshirt|top|tank)\b', re.I)),
+    ('tops', re.compile(r'\b(shirt|tee|t-shirt|flannel|polo|henley|button|overshirt|top|tank)s?\b', re.I)),
     ('accessories', re.compile(r'\b(scarf|hat|beanie|cap|bag|belt|gloves?|shoes?|boots?|loafers?|derby|sneakers?|clogs?)\b', re.I)),
 ]
 
@@ -33,6 +33,9 @@ _LETTER_ALIASES = {
 }
 
 _STYLE_SYNONYMS = {
+    'shirt': ['shirt', 'shirts', 'overshirt', 'tee', 'henley', 'polo', 'flannel'],
+    'shirts': ['shirt', 'shirts', 'overshirt', 'tee', 'henley', 'polo', 'flannel'],
+    'grey': ['gray'], 'gray': ['grey'],
     'boxy': ['boxy', 'cropped', 'wide', 'relaxed', 'oversized'],
     'baggy': ['baggy', 'wide', 'loose', 'relaxed', 'pleated'],
     'wide': ['wide', 'baggy', 'loose', 'pleated', 'relaxed'],
@@ -157,6 +160,14 @@ def normalize_size(size_str, title=''):
         'inseam': inseam,
         'tall': is_tall,
     }
+
+
+def search_patterns(terms):
+    """Each search term must match, allowing its own alternatives."""
+    return [
+        re.compile(r'\b(?:' + '|'.join(re.escape(word) for word in (term, *_STYLE_SYNONYMS.get(term, ()))) + r')s?\b')
+        for term in terms
+    ]
 
 
 def parse_nudge(text):
