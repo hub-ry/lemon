@@ -83,3 +83,9 @@ def test_blind_queue_skips_voted_and_continues_presented_idx(demo_client):
     assert not set(voted) & set(keys(second))
     assert second['items'][0]['presented_idx'] == 2
     assert all(not lk.startswith('demo:train') for lk in keys(second))
+
+
+def test_exhausted_blind_queue_keeps_budget_and_auth_filters(demo_client):
+    assert demo_client.get('/api/blind_queue?max_price=1')['items'] == []
+    demo_client.app.catalog.by_key['demo:5']['auth'] = {'label': 'STOCK_DROPSHIP'}
+    assert demo_client.get('/api/blind_queue?max_price=30')['remaining'] == 0

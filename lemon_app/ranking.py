@@ -406,9 +406,6 @@ class FeedEngine:
             and not (it.get('auth') and it['auth'].get('label') in ('AI_GENERATED', 'STOCK_DROPSHIP'))
             and (it['price'] is not None and it['price'] <= effective_max_price(it.get('category'), max_price=max_price))
         ]
-        if not pool:
-            pool = [it for it in self.catalog.items if it.get('cohort') == cid and it['listing_key'] not in voted and it['in_size_ok']]
-
         seed = int.from_bytes(hashlib.sha256(cid.encode('utf-8')).digest()[:4], 'little')
         rng = np.random.default_rng(seed)
         rand_pool = sorted(pool, key=lambda x: x['listing_key'])
