@@ -341,7 +341,7 @@ async function loadGems() {
   const params = new URLSearchParams({ gems: '1', max_price: maxP, strict_fit: strict });
   const data = await api('/api/feed?' + params);
   document.getElementById('navGems').textContent = data.gems_count ? `Hidden Gems (${data.gems_count})` : 'Hidden Gems';
-  const el = document.getElementById('view-gems');
+  const el = document.querySelector('#view-gems .masonry');
   el.innerHTML = data.items.length
     ? data.items.map(pinCardHtml).join('')
     : '<p style="color:var(--muted);padding:24px 0">No hidden gems in this price band right now.</p>';
@@ -973,8 +973,8 @@ document.getElementById('prefaceForm').addEventListener('submit', async e => {
   else loadFeed();
 });
 
-document.getElementById('maxPriceSel').addEventListener('change', () => { if (VIEW === 'explore') loadFeed(); });
-document.getElementById('strictFit').addEventListener('change', () => { if (VIEW === 'explore') loadFeed(); });
+document.getElementById('maxPriceSel').addEventListener('change', () => { if (VIEW === 'explore') loadFeed(); else if (VIEW === 'gems') loadGems(); });
+document.getElementById('strictFit').addEventListener('change', () => { if (VIEW === 'explore') loadFeed(); else if (VIEW === 'gems') loadGems(); });
 
 document.querySelectorAll('.subbar .chip').forEach(btn => {
   btn.addEventListener('click', () => {

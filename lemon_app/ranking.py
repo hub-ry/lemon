@@ -160,7 +160,7 @@ class FeedEngine:
             return False, None
         pq = float(it.get('photo_quality', 0.78))
         is_low_q = pq < PHOTO_QUALITY_CUTOFF
-        if ctx['gems_only'] and not is_low_q:
+        if ctx['gems_only'] and (not is_low_q or it['taste_score'] <= 0):
             return False, None
         if not ctx['gems_only'] and ctx['seed_vec'] is None and not ctx['board'] and is_low_q:
             return False, None
@@ -277,11 +277,15 @@ class FeedEngine:
             'prospect_mats': prospect_mats,
         }
 
+        # The tools badge follows the Gems tab's own price and fit controls.
+        gems_ctx = dict(ctx, gems_only=True, board='', seed_vec=None, cohort='all',
+                        hide_pants=False, eff_category='', eff_min_price=None,
+                        eff_max_price=max_price, use_bands=max_price is None and price_mode == 'bands',
+                        include_terms=[], expanded_terms=[], search_patterns=[], exclude_terms=[])
         gems_count = 0
         candidates = []
         for it in self.catalog.items:
-            pq_raw = float(it.get('photo_quality', 0.78))
-            if pq_raw < PHOTO_QUALITY_CUTOFF and it['taste_score'] > 0.0 and it['in_size_ok'] and not it.get('is_training_item'):
+            if self._passes_feed_filters(it, gems_ctx)[0] and not (strict_fit and purchase_advice(it).misfit):
                 gems_count += 1
             ok, match = self._passes_feed_filters(it, ctx)
             if not ok:

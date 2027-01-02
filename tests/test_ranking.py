@@ -224,3 +224,14 @@ def test_lens_keeps_original_even_when_crop_says_pants(demo_client, monkeypatch,
     assert 'demo:1' not in keys(demo_client.get(path))
     assert 'demo:1' in keys(demo_client.get(path + '&strict_fit=0'))
     assert not demo_client.get(path + '&max_price=1')['items']
+
+
+def test_gems_badge_matches_eligible_positive_taste_photos(demo_client):
+    item = demo_client.app.catalog.by_key['demo:4']
+    assert demo_client.get('/api/feed?max_price=40')['gems_count'] == 0
+    item['taste_score'] = -1
+    assert demo_client.get('/api/feed?gems=1')['total'] == 0
+    item['taste_score'] = 1
+    assert demo_client.get('/api/feed?gems=1')['total'] == 1
+    demo_client.post('/api/dismiss', {'listing_key': 'demo:4'})
+    assert demo_client.get('/api/feed')['gems_count'] == 0
