@@ -5,6 +5,7 @@ import urllib.request
 
 from lemon_app.big_brother import fit_advice, within_budget
 from lemon_app.discovery_ops import effective_max_price
+from lemon_app.peak_feedback import PeakPreferences
 from lemon_app.ranking import FeedEngine
 from lemon_app.config import SSL_CTX, TEXT_MODEL
 from lemon_app.mannequin import generate_multi_item_mannequin
@@ -198,15 +199,32 @@ def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, bac
 
     # A planner can repeat a jacket even when asked for varied looks.
     fallback = plan_peak_outfits_fallback(catalog, candidates, max_outfits=len(candidates))
+    preferences = PeakPreferences(catalog, providers.store.peak_examples())
     choices = {}
     for plan in (plans or []) + fallback:
         key = _lead_key(plan, catalog)
-        if key:
-            choices.setdefault(key, plan)
-    keys = sorted(choices, key=lambda key: recency.get(key, -1))[:max_outfits]
+        if not key or key in choices:
+            continue
+        penalty = preferences.penalty(plan, key)
+        if penalty is not None:
+            choices[key] = (penalty, plan)
+    # Keep a liked jacket usable with different bottoms after a rejection.
+    if preferences.blocked and len(choices) < max_outfits:
+        for plan in fallback:
+            key = _lead_key(plan, catalog)
+            if key in choices:
+                continue
+            for pants_item in pants:
+                alternative = dict(plan, listing_ids=[plan['listing_ids'][0], pants_item['id']],
+                                   closet_ids=[], note=f"With {pants_item['title']}")
+                penalty = preferences.penalty(alternative, key)
+                if penalty is not None:
+                    choices[key] = (penalty, alternative)
+                    break
+    keys = sorted(choices, key=lambda key: (key in recency, choices[key][0], recency.get(key, -1)))[:max_outfits]
     if not keys:
         return {'ok': False, 'error': 'Try including tops or jackets in Explore.', 'outfits': []}
-    plans = [choices[key] for key in keys]
+    plans = [choices[key][1] for key in keys]
 
     def build_card(p):
         items_meta = []

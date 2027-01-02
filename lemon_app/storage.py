@@ -6,6 +6,7 @@ import re
 import sqlite3
 from pathlib import Path
 
+from lemon_app.peak_feedback import deleted_example, learn_render
 from lemon_app.config import DB_PATH, DEFAULT_THREADS, utc_now
 
 
@@ -116,6 +117,14 @@ class ProspectStore:
                     outfits TEXT NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS peak_feedback (
+                    id INTEGER PRIMARY KEY,
+                    signature TEXT,
+                    colors BLOB NOT NULL,
+                    vectors BLOB
+                )
+            """)
             # Older renders shared one directory with single-item try-ons.
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='earlier_renders'").fetchone():
                 db.execute('CREATE TABLE earlier_renders (filename TEXT PRIMARY KEY, modified REAL NOT NULL)')
@@ -134,31 +143,55 @@ class ProspectStore:
                                 (utc_now(), json.dumps(keys), json.dumps(outfits)))
             return self._peak_cards(cursor.lastrowid, outfits)
 
-    def delete_peak(self, peak_id):
+    def peak_examples(self):
+        with self._connect() as db:
+            return db.execute('SELECT signature, colors, vectors FROM peak_feedback').fetchall()
+
+    def update_peak_vectors(self, identity, vectors):
+        with self._connect() as db:
+            db.execute('UPDATE peak_feedback SET vectors = ? WHERE id = ?', (vectors, identity))
+
+    def delete_peak(self, peak_id, cache, *, encode=True):
         if not isinstance(peak_id, str):
             return False
+        earlier = re.fullmatch(r'/photo/mannequin/([0-9a-f]{18}\.png)', peak_id)
+        match = re.fullmatch(r'([1-9][0-9]{0,17}):([0-9]{1,6})', peak_id)
+        if not earlier and not match:
+            return False
         with self._connect() as db:
-            earlier = re.fullmatch(r'/photo/mannequin/([0-9a-f]{18}\.png)', peak_id)
-            if earlier:
-                return db.execute('DELETE FROM earlier_renders WHERE filename = ?', (earlier[1],)).rowcount == 1
-            match = re.fullmatch(r'([1-9][0-9]{0,17}):([0-9]{1,6})', peak_id)
-            if not match:
-                return False
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT outfits FROM peak_runs WHERE id = ?', (match[1],)).fetchone()
-            if not row:
-                return False
-            outfits = json.loads(row[0])
-            slot = int(match[2])
-            if slot >= len(outfits) or not outfits[slot]:
-                return False
-            # Leave a gap so another tab's selection still references the same look.
-            url = outfits[slot].get('mannequin_url')
-            if url:
-                db.execute('DELETE FROM earlier_renders WHERE filename = ?', (Path(url).name,))
-            outfits[slot] = None
-            db.execute('UPDATE peak_runs SET outfits = ? WHERE id = ?', (json.dumps(outfits), match[1]))
-            return True
+            outfit = None
+            url = peak_id
+            if earlier:
+                if not db.execute('DELETE FROM earlier_renders WHERE filename = ?', (earlier[1],)).rowcount:
+                    return False
+            else:
+                row = db.execute('SELECT outfits FROM peak_runs WHERE id = ?', (match[1],)).fetchone()
+                if not row:
+                    return False
+                outfits = json.loads(row[0])
+                slot = int(match[2])
+                if slot >= len(outfits) or not outfits[slot]:
+                    return False
+                outfit = outfits[slot]
+                url = outfit.get('mannequin_url')
+                outfits[slot] = None
+                db.execute('UPDATE peak_runs SET outfits = ? WHERE id = ?', (json.dumps(outfits), match[1]))
+
+            raw = None
+            if url and re.fullmatch(r'/photo/mannequin/[0-9a-f]{18}\.png', url):
+                path = cache / Path(url).name
+                db.execute('DELETE FROM earlier_renders WHERE filename = ?', (path.name,))
+                if path.is_file() and not path.is_symlink():
+                    raw = path.read_bytes()
+                    if not db.execute('SELECT 1 FROM peak_runs WHERE instr(outfits, ?)', (url,)).fetchone():
+                        path.unlink()
+            signature, colors, crops = deleted_example(outfit, raw)
+            identity = db.execute('INSERT INTO peak_feedback(signature, colors) VALUES (?, ?)',
+                                  (signature, colors)).lastrowid
+        if encode:
+            learn_render(self, identity, crops)
+        return True
 
     def peak_leads(self):
         with self._connect() as db:

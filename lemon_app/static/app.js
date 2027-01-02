@@ -282,10 +282,7 @@ function peakCards(outfits) {
 }
 
 const peakDetail = document.getElementById('peakDetail');
-const peakConfirm = document.getElementById('peakConfirm');
 const deletePeak = document.getElementById('deletePeak');
-const cancelPeakDelete = document.getElementById('cancelPeakDelete');
-const confirmPeakDelete = document.getElementById('confirmPeakDelete');
 const peakError = document.getElementById('peakError');
 let selectedPeak = null;
 
@@ -307,29 +304,16 @@ function openPeakDetail(card) {
     }
   }
   peakError.textContent = '';
-  peakConfirm.hidden = true;
-  deletePeak.hidden = false;
   peakDetail.showModal();
   peakDetail.scrollTop = 0;
 }
 
-deletePeak.addEventListener('click', () => {
-  deletePeak.hidden = true;
-  peakConfirm.hidden = false;
-  cancelPeakDelete.focus();
-});
-cancelPeakDelete.addEventListener('click', () => {
-  peakConfirm.hidden = true;
-  peakError.textContent = '';
-  deletePeak.hidden = false;
-  deletePeak.focus();
-});
 peakDetail.addEventListener('click', e => {
   if (e.target === peakDetail) peakDetail.close();
 });
-confirmPeakDelete.addEventListener('click', async () => {
+deletePeak.addEventListener('click', async () => {
   const card = selectedPeak;
-  confirmPeakDelete.disabled = cancelPeakDelete.disabled = true;
+  deletePeak.disabled = true;
   try {
     const res = await api('/api/peak_outfits/delete', {
       method: 'POST', headers: {'Content-Type':'application/json'},
@@ -347,7 +331,7 @@ confirmPeakDelete.addEventListener('click', async () => {
   } catch {
     if (card === selectedPeak) peakError.textContent = 'Could not delete this look. Reopen Peak and try again.';
   } finally {
-    confirmPeakDelete.disabled = cancelPeakDelete.disabled = false;
+    deletePeak.disabled = false;
   }
 });
 

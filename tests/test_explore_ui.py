@@ -165,7 +165,7 @@ def test_landscape_render_uses_full_card_height(demo_client):
 
 
 @pytest.mark.parametrize('earlier', [False, True])
-def test_peak_detail_delete_requires_confirmation(demo_client, earlier):
+def test_peak_detail_deletes_in_one_click(demo_client, earlier):
     from lemon_app.server import LemonApp
 
     app = demo_client.app
@@ -192,13 +192,11 @@ def test_peak_detail_delete_requires_confirmation(demo_client, earlier):
         detail = page.locator('#peakDetail')
         detail.wait_for()
         assert detail.evaluate('el => el.scrollWidth <= el.clientWidth')
-        detail.get_by_role('button', name='Delete', exact=True).click()
-        detail.get_by_role('button', name='Cancel').click()
         page.keyboard.press('Escape')
         assert not posts
         card.click()
         detail.get_by_role('button', name='Delete', exact=True).click()
-        detail.get_by_role('button', name='Delete from Peak').click()
+        detail.wait_for(state='hidden')
         card.wait_for(state='detached')
         page.reload()
         page.locator('#navPeak').click()
@@ -206,7 +204,7 @@ def test_peak_detail_delete_requires_confirmation(demo_client, earlier):
         assert not card.count()
         assert posts == [demo_client.base + '/api/peak_outfits/delete']
         if earlier:
-            assert image.exists()
+            assert not image.exists()
         browser.close()
 
 

@@ -287,3 +287,36 @@ def test_delete_single_peak_keeps_siblings_and_rotation(demo_client):
     assert demo_client.post(path, {'peak_id': second['peak_id']})['ok']
     assert not demo_client.get('/api/peak_outfits')['outfits']
     assert app.store.peak_leads() == history
+
+
+def test_peak_deletion_prevents_repeating_pair_and_keeps_listing(demo_client, upstream):
+    choice = {'item_ids': [0], 'max_outfits': 1, 'render': False}
+    first = demo_client.post('/api/peak_outfits', choice)['outfits'][0]
+    assert first['closet_items']
+    demo_client.post('/api/peak_outfits/delete', {'peak_id': first['peak_id']})
+    next_look = demo_client.post('/api/peak_outfits', choice)['outfits'][0]
+    assert not next_look['closet_items']
+    assert next_look['items'][0]['id'] == 0
+    assert not upstream.calls
+
+
+def test_prior_render_feedback_changes_pairing_without_network(demo_client, upstream):
+    from PIL import Image
+    from lemon_app.server import LemonApp
+
+    app = demo_client.app
+    folder = app.providers.mannequin_cache
+    path = folder / 'abcdef123456789000.png'
+    photo = Image.new('RGB', (120, 180), (48, 62, 46))
+    photo.paste((28, 30, 32), (0, 90, 120, 180))
+    photo.save(path)
+    archive = LemonApp(demo=True, db_path=folder.parent / 'archive.sqlite', demo_dir=folder.parent)
+    app.store, app.providers = archive.store, archive.providers
+    choice = {'item_ids': [0, 3], 'max_outfits': 1, 'render': False}
+    url = demo_client.get('/api/peak_outfits')['earlier_renders'][0]
+    assert demo_client.post('/api/peak_outfits/delete', {'peak_id': url})['ok']
+    assert not path.exists()
+    assert not demo_client.post('/api/peak_outfits/delete', {'peak_id': url})['ok']
+    look = demo_client.post('/api/peak_outfits', choice)['outfits'][0]
+    assert look['items'][0]['id'] == 3
+    assert not upstream.calls

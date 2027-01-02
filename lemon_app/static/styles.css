@@ -300,9 +300,7 @@
   #peakOriginal { color: var(--ink); }
   #deletePeak { margin-left: auto; color: #a0161b; border: 0; padding: 10px; background: transparent; font-weight: bold; }
   #deletePeak:hover { text-decoration: underline; }
-  #peakConfirm p, #peakError { font-size: 14px; margin: 0 0 12px; }
-  #peakError { color: #a0161b; }
-  #confirmPeakDelete { background: #a0161b; }
+  #peakError { font-size: 14px; margin: 0 0 12px; color: #a0161b; }
   @media (min-width: 681px) {
     #peakDetail:has(#peakContents:empty) { width: min(48dvh, 510px); min-width: 310px; }
     #peakDetail:has(#peakContents:empty) .peak-view { grid-template-columns: minmax(0, 1fr); }

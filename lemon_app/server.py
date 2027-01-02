@@ -189,7 +189,7 @@ def make_handler(app: LemonApp):
                         return self._send_file(item['path'])
                 return self.send_error(HTTPStatus.NOT_FOUND)
             if path.startswith('/photo/mannequin/'):
-                return self._send_file(app.providers.mannequin_cache / Path(path).name)
+                return self._send_file(app.providers.mannequin_cache / Path(path).name, cache='no-store')
             if path.startswith('/photo/lens/'):
                 return self._send_file(LENS_CROP_DIR / Path(path).name)
             self.send_error(HTTPStatus.NOT_FOUND)
@@ -271,7 +271,8 @@ def make_handler(app: LemonApp):
                     backend=body.get('backend') or '',
                 ))
             if path == '/api/peak_outfits/delete':
-                return self._json({'ok': app.store.delete_peak(body.get('peak_id'))})
+                deleted = app.store.delete_peak(body.get('peak_id'), app.providers.mannequin_cache, encode=not app.demo)
+                return self._json({'ok': deleted})
             if path == '/api/peak_outfits':
                 item_ids = body.get('item_ids') or []
                 if item_ids:
