@@ -3,6 +3,7 @@ import json
 import sqlite3
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
@@ -60,7 +61,7 @@ def evaluate_cohort(cohort_id: str, db_path: Path = DB_PATH, cohorts_dir=COHORTS
     s_mod = np.array([r['frozen_moda'] for r in rated])
     s_cmb = np.array([r['frozen_combo'] for r in rated])
 
-    out = {
+    out: dict[str, Any] = {
         'cohort_id': cohort_id,
         'rated': int(len(y)),
         'likes': int(y.sum()),
@@ -90,8 +91,8 @@ def evaluate_cohort(cohort_id: str, db_path: Path = DB_PATH, cohorts_dir=COHORTS
         }
 
     # Per-arm hit rate from blind interleaved queue
-    arm_totals = Counter()
-    arm_likes = Counter()
+    arm_totals: Counter[str] = Counter()
+    arm_likes: Counter[str] = Counter()
     for lk, lbl in votes.items():
         a = arms.get(lk) or 'unassigned'
         arm_totals[a] += 1

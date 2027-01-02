@@ -28,6 +28,9 @@ ml = [
     "transformers>=4.42.0",
 ]
 dev = [
+    "mypy>=1.14",
+    "coverage>=7",
+    "playwright>=1.40",
     "pytest>=8.0.0",
     "ruff>=0.6.0",
 ]
@@ -41,3 +44,16 @@ include = ["lemon_app*", "discovery_lab*"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "discovery_lab"]
 python_files = ["test_*.py"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["lemon_app"]
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["lemon_app.ranking", "lemon_app.storage", "lemon_app.http_inputs"]
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "threadpoolctl", "scipy.*", "transformers.*", "torch.*", "rembg.*", "safetensors.*", "huggingface_hub.*", "playwright.*"]
+ignore_missing_imports = true

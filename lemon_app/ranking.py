@@ -3,11 +3,13 @@ import base64
 import hashlib
 import threading
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 
 from lemon_app.big_brother import fit_advice
 from lemon_app.boards import DiscoverBoards
+from lemon_app.catalog import CatalogIndex
 from lemon_app.config import DEFAULT_STYLE_CONFIG, LENS_CROP_DIR
 from lemon_app.discovery_ops import (
     CATEGORY_PRICE_CAPS,
@@ -27,6 +29,12 @@ from lemon_app.feed import (
     is_gem,
     listing_card,
 )
+from lemon_app.storage import Click, Prospect, ProspectStore
+
+Card = dict[str, Any]
+Candidates = list[tuple[float, Card]]
+Prospects = dict[str, Prospect]
+Response = dict[str, Any]
 
 CLICK_DECAY = 0.78
 CLICK_WEIGHT = 0.45
@@ -36,15 +44,15 @@ SEARCH_EXACT_WEIGHT = 1.6
 
 
 class FeedEngine:
-    def __init__(self, catalog, store, style_cfg):
+    def __init__(self, catalog: CatalogIndex, store: ProspectStore, style_cfg: dict[str, Any]) -> None:
         self.catalog = catalog
         self.store = store
         self.style_cfg = style_cfg
-        self.lens_queries = {}
+        self.lens_queries: dict[str, dict[str, Any]] = {}
         self._lens_lock = threading.Lock()
         self.boards = DiscoverBoards(catalog, store)
 
-    def _get_inspo_vec(self, inspo_id):
+    def _get_inspo_vec(self, inspo_id: str) -> tuple[np.ndarray | None, str | None]:
         if inspo_id in self.boards.photos:
             return self.boards.vectors[inspo_id], self.boards.photos[inspo_id]['label']
         if inspo_id not in self.catalog.inspo_by_id:
@@ -58,7 +66,7 @@ class FeedEngine:
         vec = self.catalog.inspo_vecs.get(inspo_id)
         return vec, self.catalog.inspo_by_id[inspo_id]['label']
 
-    def register_lens_upload(self, data_url, label='Uploaded photo', slot='auto'):
+    def register_lens_upload(self, data_url: str, label: str = 'Uploaded photo', slot: str = 'auto') -> Response:
         """Segment garment and encode an uploaded photo for visual search + dynamic brand discovery."""
         from lemon_app.lens import encode_lens_views
 
@@ -97,7 +105,7 @@ class FeedEngine:
             'discovered_brands': discovered,
         }
 
-    def _resolve_seed(self, lens_id='', inspo_id='', seed_id=None):
+    def _resolve_seed(self, lens_id: str = '', inspo_id: str = '', seed_id: int | None = None) -> VisualSeed:
         """Resolve an optional visual search seed from a Lens upload, Inspo photo, or catalog item."""
         with self._lens_lock:
             q_entry = self.lens_queries.get(lens_id)
@@ -115,7 +123,10 @@ class FeedEngine:
             return VisualSeed(self.catalog.vectors[seed_id], item['title'], embedding_mode=item.get('embedding_mode'))
         return VisualSeed()
 
-    def _brands(self, vector, prospects, mode=None, limit=8):
+    def _brands(
+        self, vector: np.ndarray | None, prospects: Prospects,
+        mode: str | None = None, limit: int = 8,
+    ) -> list[dict[str, Any]]:
         if vector is None:
             return []
         seen = set(self.catalog.liked_brands) | {
@@ -130,13 +141,13 @@ class FeedEngine:
                                           seen_brands=seen, max_brands=limit)
 
     @staticmethod
-    def _unsaved_penalties(recent_clicks, prospects):
+    def _unsaved_penalties(recent_clicks: list[Click], prospects: Prospects) -> dict[str, float]:
         # A pass is ambiguous. Only demote that listing and never stack repeat views.
         return {ev['listing_key']: UNSAVED_WEIGHT * CLICK_DECAY ** rank
                 for rank, ev in reversed(list(enumerate(recent_clicks)))
                 if ev.get('unsaved') and ev['listing_key'] not in prospects}
 
-    def _build_session_signals(self, prospects, recent_clicks):
+    def _build_session_signals(self, prospects: Prospects, recent_clicks: list[Click]) -> SessionSignals:
         """Build decaying click-session vectors and category-scoped prospect matrices."""
         click_vecs, click_weights, click_modes = [], [], []
         for rank, ev in enumerate(recent_clicks):
@@ -149,7 +160,7 @@ class FeedEngine:
         click_w = np.array(click_weights, dtype=np.float32) if click_weights else None
 
         # Scope saved-prospect boost per (category, embedding_mode) so spaces and categories never cross.
-        prospect_by_cat = {}
+        prospect_by_cat: dict[tuple[str, str], list[np.ndarray]] = {}
         for lk in prospects:
             it_p = self.catalog.by_key.get(lk)
             if it_p is not None:
@@ -158,7 +169,7 @@ class FeedEngine:
         prospect_mats = {key: np.vstack(vs) for key, vs in prospect_by_cat.items()}
         return SessionSignals(click_mat, click_w, prospect_mats, np.array(click_modes) if click_modes else None)
 
-    def _score_candidate(self, item, seed: VisualSeed, signals: SessionSignals, match: Match):
+    def _score_candidate(self, item: Card, seed: VisualSeed, signals: SessionSignals, match: Match) -> float:
         idx = item['id']
         vec = self.catalog.vectors[idx]
         taste = item['taste_score']
@@ -179,6 +190,7 @@ class FeedEngine:
         score += float(self.boards.bias[idx])
         mode = item.get('embedding_mode', 'raw')
         if signals.clicks is not None:
+            assert signals.modes is not None and signals.weights is not None
             mask = signals.modes == mode
             if mask.any():
                 score += CLICK_WEIGHT * float(((signals.clicks[mask] @ vec) * signals.weights[mask]).max())
@@ -187,8 +199,12 @@ class FeedEngine:
             score += PROSPECT_WEIGHT * float((saved @ vec).max())
         return score + match.boost(SEARCH_EXACT_WEIGHT)
 
-    def _candidates(self, filters: FeedFilters, signals, prospects, penalties):
-        primary, alternatives = [], []
+    def _candidates(
+        self, filters: FeedFilters, signals: SessionSignals,
+        prospects: Prospects, penalties: dict[str, float],
+    ) -> tuple[Candidates, Candidates]:
+        primary: Candidates = []
+        alternatives: Candidates = []
         for item in self.catalog.items:
             key = item['listing_key']
             prospect = prospects.get(key)
@@ -207,10 +223,11 @@ class FeedEngine:
         return primary, alternatives
 
     def query_feed(
-        self, q='', category='', max_price=None, price_mode='bands', strict_fit=True,
-        seed_id=None, inspo_id='', lens_id='', board='', cohort='all',
-        gems_only=False, hide_pants_default=True, limit=80, request=None,
-    ):
+        self, q: str = '', category: str = '', max_price: float | None = None,
+        price_mode: str = 'bands', strict_fit: bool = True,
+        seed_id: int | None = None, inspo_id: str = '', lens_id: str = '', board: str = '', cohort: str = 'all',
+        gems_only: bool = False, hide_pants_default: bool = True, limit: int = 80, request: dict[str, Any] | None = None,
+    ) -> Response:
         prospects = self.store.get_prospects_map()
         dismissed = self.store.get_dismissed_set()
         sold_keys = self.store.get_sold_keys()
@@ -261,7 +278,10 @@ class FeedEngine:
             'sold_hidden': len(sold_keys),
         }
 
-    def get_similar_board(self, item_id, limit=24, max_price=None, price_mode='bands', strict_fit=True):
+    def get_similar_board(
+        self, item_id: int, limit: int = 24, max_price: float | None = None,
+        price_mode: str = 'bands', strict_fit: bool = True,
+    ) -> Response:
         """Return a Pinterest-style 'More Like This' board and discovered brands for any clicked listing."""
         if item_id not in self.catalog.by_id:
             return {'items': [], 'discovered_brands': [], 'total': 0}
@@ -289,7 +309,8 @@ class FeedEngine:
 
         # Apply Visual MMR without forcing cross-category balance so the board stays visually tight.
         candidates.sort(key=lambda pair: -pair[0])
-        picked, picked_vecs = [], []
+        picked: list[Card] = []
+        picked_vecs: list[np.ndarray] = []
         for _, item in candidates[:max(limit * 4, 80)]:
             v = self.catalog.vectors[item['id']]
             if picked_vecs and max(float(v @ pv) for pv in picked_vecs[-8:]) > 0.90:
@@ -308,7 +329,9 @@ class FeedEngine:
             'discovered_brands': discovered,
         }
 
-    def get_blind_queue(self, cohort_id='', max_price=None, limit=60, mode='uniform'):
+    def get_blind_queue(
+        self, cohort_id: str = '', max_price: float | None = None, limit: int = 60, mode: str = 'uniform',
+    ) -> Response:
         """Serve unrated fresh items blindly. Defaults to uniform-random order to avoid rank-fatigue bias."""
         if not self.catalog.cohorts:
             return {'cohort_id': '', 'cohorts': [], 'rated': 0, 'remaining': 0, 'mode': mode, 'items': []}
@@ -373,7 +396,7 @@ class FeedEngine:
             'rated': len(voted), 'remaining': len(pool), 'items': picked,
         }
 
-    def get_cohort_metrics(self, cohort_id=''):
+    def get_cohort_metrics(self, cohort_id: str = '') -> Response:
         if not self.catalog.cohorts:
             return {'cohort_id': '', 'status': 'no_cohorts'}
         from lemon_app.cohort_metrics import evaluate_cohort
@@ -381,11 +404,11 @@ class FeedEngine:
         cid = cohort_id or self.catalog.cohorts[-1]['cohort_id']
         return evaluate_cohort(cid, db_path=self.store.db_path)
 
-    def get_closet_and_profile(self):
+    def get_closet_and_profile(self) -> Response:
         prospects = self.store.get_prospects_map()
         prospected_items = []
         all_boards = [t['name'] for t in self.store.get_threads()]
-        by_board = {b: [] for b in all_boards}
+        by_board: dict[str, list[Card]] = {b: [] for b in all_boards}
         for lk, info in sorted(prospects.items(), key=lambda kv: kv[1]['saved_at'], reverse=True):
             it = self.catalog.by_key.get(lk)
             if not it:
