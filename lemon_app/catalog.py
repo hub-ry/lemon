@@ -1,5 +1,7 @@
 """Catalog, cohort, inspo, and closet index with a self-contained synthetic demo builder."""
+import hashlib
 import json
+import os
 import sqlite3
 import statistics
 from pathlib import Path
@@ -12,6 +14,35 @@ from threadpoolctl import threadpool_limits
 from lemon_app.config import CLOSET_DIR, COHORTS_DIR, INSPO_DIR, OUT, ROOT
 from lemon_app.discovery_ops import compute_deal_signal, fit_meta_ranker, infer_category, multi_interest_scores, normalize_size
 from lemon_app.filters import deterministic_reject_reason, fit
+
+
+def _board_inspiration(url):
+    from discovery_lab import pinterest_capture as capture
+
+    board = capture.DEFAULT_BOARDS_DIR.resolve() / capture.board_slug(url)
+    manifest = json.loads((board / 'manifest.json').read_text())
+    if manifest.get('board_url') != capture.normalize_board_url(url):
+        raise ValueError('Pinterest capture does not match the selected board')
+    if manifest.get('stop_reason') not in {'limit', 'max_scrolls', 'end_of_board'}:
+        raise ValueError('Incomplete Pinterest capture')
+    images = board / 'images'
+    pins = {}
+    for pin in manifest['pins']:
+        if not pin.get('local_path'):
+            continue
+        path = (board / pin['local_path']).resolve()
+        if path.parent != images or path.suffix.lower() not in {'.jpg', '.jpeg', '.png', '.webp'}:
+            raise ValueError('Unexpected Pinterest image path')
+        if not path.is_file():
+            continue
+        key = hashlib.sha256(path.read_bytes()).hexdigest()
+        pins[key] = {
+            'id': key, 'label': pin.get('title') or 'Pinterest pin',
+            'photo': f'/photo/inspo/{key}', 'path': str(path),
+        }
+    if not pins:
+        raise ValueError('Capture the Pinterest board with image downloads enabled first')
+    return list(pins.values()), board
 
 
 def oof_decision_scores(X, y, n_splits=5):
@@ -247,7 +278,12 @@ class CatalogIndex:
         self.vectors = np.vstack(vector_blocks)
 
         self.inspo = []
-        if INSPO_DIR.is_dir():
+        board_url = os.environ.get('LEMON_PINTEREST_BOARD', '').strip()
+        board_cache = None
+        if board_url:
+            self.inspo, board = _board_inspiration(board_url)
+            board_cache = board / f'inspo_{self.embedding_mode}.npz'
+        elif INSPO_DIR.is_dir():
             for p in sorted(INSPO_DIR.glob('*.jpg')):
                 if p.name.startswith('._') or 'hat_crop' in p.name:
                     continue
@@ -267,13 +303,17 @@ class CatalogIndex:
             try:
                 from discovery_lab.lens import load_or_encode_inspo
 
-                self.inspo_vecs = load_or_encode_inspo(self.inspo, strip_bg=(self.embedding_mode == 'nobg'))
+                self.inspo_vecs = load_or_encode_inspo(
+                    self.inspo, strip_bg=self.embedding_mode == 'nobg', cache_path=board_cache,
+                )
                 if self.inspo_vecs:
                     anchor_mat = np.vstack([self.inspo_vecs[ins['id']] for ins in self.inspo if ins['id'] in self.inspo_vecs])
                     raw_aff = multi_interest_scores(self.vectors, anchor_mat, top_m=3)
                     compat = np.array([it.get('embedding_mode') == self.embedding_mode for it in self.items], dtype=bool)
                     self.inspo_affinity = np.where(compat, raw_aff, 0.0).astype(np.float32)
             except Exception:
+                if board_url:
+                    raise
                 self.inspo_vecs = None
 
         # Fit unclipped Explore blending weights via shared 5-fold OOF meta-ranker.
@@ -283,6 +323,10 @@ class CatalogIndex:
             for i in range(n_arch)
         ], dtype=np.float64)
         self.rank_weights = fit_meta_ranker(taste_x, self.inspo_affinity[:n_arch], deals_a, y, fit)
+
+        if board_url and (len(y) < 40 or len(np.unique(y)) < 2):
+            # Without enough votes to learn a blend, use the selected board directly.
+            self.rank_weights.update(taste=0.0, inspo=1.0, deal=0.0)
 
         self.closet = []
         for c in self.style_cfg.get('closet') or []:

@@ -179,12 +179,13 @@ def encode_image_bytes(raw_bytes, segment=True, slot='auto'):
     return vec, cutout_im if seg_meta['segmented'] else None, seg_meta
 
 
-def load_or_encode_inspo(inspo_items, strip_bg=False):
+def load_or_encode_inspo(inspo_items, strip_bg=False, *, cache_path=None):
     """Return dict[inspo_id -> combo_vec], disk-cached per embedding mode."""
     if not inspo_items:
         return {}
     ids = [it['id'] for it in inspo_items]
-    cache_path = (OUT / 'inspo_vecs_nobg.npz') if strip_bg else INSPO_VEC_CACHE
+    if cache_path is None:
+        cache_path = (OUT / 'inspo_vecs_nobg.npz') if strip_bg else INSPO_VEC_CACHE
     if cache_path.exists():
         cached = np.load(cache_path)
         cached_ids = [str(x) for x in cached['ids']]

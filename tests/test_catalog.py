@@ -104,3 +104,61 @@ def test_mixed_raw_and_nobg_cohorts_never_compare_cross_space(tmp_path):
     sim_board = feed.get_similar_board(nobg_item['id'], max_price=200.0, price_mode='flat')
     returned_modes = {cat.by_id[it['id']]['embedding_mode'] for it in sim_board['items']}
     assert returned_modes == {'nobg'}
+
+
+def test_pinterest_board_drives_feed_and_serves_only_manifest_images(tmp_path, monkeypatch):
+    import threading
+    from urllib.request import urlopen
+    from urllib.error import HTTPError
+
+    import pytest
+    from PIL import Image
+
+    from discovery_lab import lens, pinterest_capture
+    from lemon_app import catalog, server
+
+    cache, cohorts = _make_fake_cache(tmp_path, cohort_modes=[('new', False)])
+    monkeypatch.setattr(catalog, 'OUT', cache)
+    monkeypatch.setattr(catalog, 'COHORTS_DIR', cohorts)
+    boards = tmp_path / 'boards'
+    boards.symlink_to(tmp_path / 'captures', target_is_directory=True)
+    monkeypatch.setattr(pinterest_capture, 'DEFAULT_BOARDS_DIR', boards)
+    monkeypatch.setenv('LEMON_PINTEREST_BOARD', 'https://www.pinterest.com/me/style/')
+    folder = tmp_path / 'captures' / 'me--style'
+    images = folder / 'images'
+    images.mkdir(parents=True)
+    photo = images / '1234567890abcdef.webp'
+    Image.new('RGB', (8, 8), 'green').save(photo, format='WEBP')
+    (images / 'stale.jpg').write_bytes(b'old')
+    (folder / 'manifest.json').write_text(json.dumps({
+        'board_url': 'https://www.pinterest.com/me/style/',
+        'stop_reason': 'end_of_board',
+        'pins': [{'title': 'Olive jacket', 'local_path': 'images/' + photo.name},
+                 {'title': 'Missing photo'}],
+    }))
+    monkeypatch.setattr(lens, '_encode_pil_batch', lambda batch: np.tile(
+        np.array([1, 0, 0, 0, 1, 0, 0, 0]) / np.sqrt(2), (len(batch), 1)))
+    # Only the second listing matches the pin.
+    cohort = cohorts / 'new' / 'cohort.npz'
+    with np.load(cohort) as data:
+        rows, vectors = data['rows'], data['siglip']
+    vectors[0] = [0, 1, 0, 0]
+    np.savez(cohort, rows=rows, siglip=vectors, moda=vectors)
+    httpd, app = server.create_server(port=0, db_path=tmp_path / 'test.db')
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f'http://127.0.0.1:{httpd.server_port}'
+    try:
+        with urlopen(base + '/api/closet') as res:
+            pins = json.load(res)['inspo']
+        assert [pin['label'] for pin in pins] == ['Olive jacket']
+        with urlopen(base + pins[0]['photo']) as res:
+            assert res.read() == photo.read_bytes()
+        with pytest.raises(HTTPError) as err:
+            urlopen(base + '/photo/inspo/stale.jpg')
+        assert err.value.code == 404
+        with urlopen(base + '/api/feed?category=outerwear') as res:
+            assert json.load(res)['items'][0]['listing_key'] == 'grailed:new_1'
+        assert app.catalog.inspo_affinity[-1] > 0.99
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

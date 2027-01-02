@@ -18,7 +18,6 @@ from lemon_app.config import (  # noqa: E402
     BIBLE_PATH,
     CLOSET_DIR,
     DB_PATH,
-    INSPO_DIR,
     LENS_CROP_DIR,
     STATIC_DIR,
     load_optional_env,
@@ -179,7 +178,10 @@ def make_handler(app: LemonApp):
             if path.startswith('/photo/closet/'):
                 return self._send_file(CLOSET_DIR / Path(path).name)
             if path.startswith('/photo/inspo/'):
-                return self._send_file(INSPO_DIR / Path(path).name)
+                for item in app.catalog.inspo:
+                    if item['photo'] == path:
+                        return self._send_file(item['path'])
+                return self.send_error(HTTPStatus.NOT_FOUND)
             if path.startswith('/photo/mannequin/'):
                 return self._send_file(app.providers.mannequin_cache / Path(path).name)
             if path.startswith('/photo/lens/'):

@@ -9,7 +9,10 @@ from PIL import Image, ImageOps
 from safetensors.torch import load_file
 from transformers import SiglipVisionConfig, SiglipVisionModel
 
-from extract import OUT
+if __package__:
+    from .extract import OUT
+else:
+    from extract import OUT
 
 
 def convert(weights):
