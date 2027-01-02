@@ -320,3 +320,42 @@ def test_prior_render_feedback_changes_pairing_without_network(demo_client, upst
     look = demo_client.post('/api/peak_outfits', choice)['outfits'][0]
     assert look['items'][0]['id'] == 3
     assert not upstream.calls
+
+
+def test_measured_drape_and_updated_evidence_reach_image_provider(demo_client, upstream):
+    app = demo_client.app
+    app.providers.api_key = 'fake'
+    upstream.handlers[GEMINI] = lambda *_: gemini_body({'inlineData': {'data': PNG}})
+    pants = app.catalog.by_id[1]
+    pants['measurements'] = [{'dimension': 'inseam', 'value': 81.28, 'unit': 'cm', 'source': 'seller'}]
+    body = {'item_id': 1, 'backend': 'nb_pro'}
+    first = demo_client.post('/api/mannequin', body)
+    def prompt():
+        return upstream.calls[-1][2]['contents'][0]['parts'][-1]['text']
+    assert '81.28 cm' in prompt() and '2.54 cm shorter' in prompt()
+    assert 'clean break' not in prompt()
+    pants['measurements'][0].update(value=35, unit='in')
+    second = demo_client.post('/api/mannequin', body)
+    assert first['mannequin_url'] != second['mannequin_url']
+    assert '5.08 cm longer' in prompt()
+    assert demo_client.post('/api/mannequin', body)['cached']
+    pants['measurements'].append({'dimension': 'inseam', 'value': 29, 'unit': 'in', 'source': 'tag'})
+    demo_client.post('/api/mannequin', body)
+    assert 'conflict' in prompt() and 'longer' not in prompt()
+    assert 'shorter' not in prompt()
+
+
+def test_multi_item_fit_uses_correct_image_and_no_invented_measurements(demo_client, upstream):
+    app = demo_client.app
+    app.providers.api_key = 'fake'
+    upstream.handlers[GEMINI] = lambda *_: gemini_body({'inlineData': {'data': PNG}})
+    for key in ('demo:1', 'demo:2'):
+        demo_client.post('/api/prospect', {'listing_key': key})
+    app.catalog.by_id[0]['measurements'] = [
+        {'dimension': 'body_length', 'value': 26, 'unit': 'in', 'source': 'seller'},
+        {'dimension': 'pit_to_pit', 'value': 56, 'unit': 'cm', 'source': 'seller'},
+    ]
+    assert demo_client.post('/api/mannequin', {'prospect_keys': ['demo:1', 'demo:2']})['ok']
+    prompt = upstream.calls[-1][2]['contents'][0]['parts'][-1]['text']
+    assert 'Image 1' in prompt and '2.54 cm shorter' in prompt and '56 cm' in prompt
+    assert 'Image 2' in prompt and 'inseam unknown' in prompt and 'clean break' not in prompt

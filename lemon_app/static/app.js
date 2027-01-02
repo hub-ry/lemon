@@ -689,6 +689,7 @@ async function loadCloset() {
     <div class="studio-grid">
       <div class="studio-controls">
         <div class="studio-preview" id="studioPreview"></div>
+        <small>AI preview. Check measurements for fit and drape.</small>
         <div class="restyle-row">
           <select id="studioShoes" aria-label="Shoes">
             <option value="black leather lug-sole derbies">Black lug-sole derbies</option>

@@ -2,6 +2,7 @@
 import math
 from dataclasses import dataclass
 
+from lemon_app.measurements import BODY_LENGTH_TARGET, CM_PER_INCH, INSEAM_TARGET, comparable_cm, measured_dimensions
 from lemon_app.discovery_ops import build_big_brother_quip, normalize_size
 
 
@@ -18,27 +19,6 @@ class Advice:
         return build_big_brother_quip(item)
 
 
-def _inches(item, dimension):
-    values = set()
-    for row in item.get('measurements') or []:
-        if not isinstance(row, dict) or not row.get('source'):
-            continue
-        if str(row.get('dimension')).strip().lower() != dimension:
-            continue
-        unit = str(row.get('unit')).strip().lower()
-        try:
-            value = float(row['value'])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if unit in ('cm', 'centimeters'):
-            value /= 2.54
-        elif unit not in ('in', 'inch', 'inches', '"'):
-            continue
-        if math.isfinite(value) and value > 0:
-            values.add(round(value, 2))
-    return values
-
-
 def _ask(reason, dimensions, adjustment=0.0):
     request = ' and '.join([', '.join(dimensions[:-1]), dimensions[-1]]) if len(dimensions) > 1 else dimensions[0]
     message = f'Hi! Could you measure the {request} in inches with the garment laid flat? Thanks!'
@@ -51,13 +31,14 @@ def _top_fit(item, conflict):
     dimensions = {'body_length': 'body length (shoulder to hem)', 'pit_to_pit': 'pit-to-pit width'}
     if item['category'] in ('knits', 'outerwear'):
         dimensions['sleeve_length'] = 'sleeve length (shoulder seam to cuff)'
-    values = {key: _inches(item, key) for key in dimensions}
-    if conflict or len(letters) > 1 or any(len(v) > 1 for v in values.values()):
+    groups = measured_dimensions(item)
+    values = {key: comparable_cm(groups.get(key)) for key in dimensions}
+    if conflict or len(letters) > 1 or any(key in groups and values[key] is None for key in dimensions):
         return _ask('Size details conflict. Confirm the measurements.', list(dimensions.values()), -1)
     if letters & {'XXS', 'XS', 'S', 'M', '3XL', '4XL'}:
         return Advice(-1.5, 'Outside your usual size range.', True)
     missing = [name for key, name in dimensions.items() if not values[key]]
-    if values['body_length'] and min(values['body_length']) < 27:
+    if values['body_length'] and values['body_length'] < BODY_LENGTH_TARGET * CM_PER_INCH:
         return _ask('Body length is under 27 inches. Check the cut.', [dimensions['body_length'], *missing], -0.8)
     if missing:
         reason = 'The listing is missing ' + ', '.join(name.split(' (')[0] for name in missing) + '.'
@@ -78,9 +59,12 @@ def fit_advice(item):
     sizes = [normalize_size(item.get('size')), normalize_size('', item.get('title'))]
     if item.get('tag_size'):
         sizes.append(normalize_size(str(item['tag_size'])))
-    measured = _inches(item, 'waist_circumference') | {2 * w for w in _inches(item, 'flat_waist')}
-    waist = measured or {s['waist'] for s in sizes if s['waist']}
-    inseam = _inches(item, 'inseam') or {s['inseam'] for s in sizes if s['inseam']}
+    groups = measured_dimensions(item)
+    measured = comparable_cm(groups.get('waist_circumference'))
+    measured_length = comparable_cm(groups.get('inseam'))
+    conflict = conflict or ('waist_circumference' in groups and measured is None) or ('inseam' in groups and measured_length is None)
+    waist = {measured / CM_PER_INCH} if measured else {s['waist'] for s in sizes if s['waist']}
+    inseam = {measured_length / CM_PER_INCH} if measured_length else {s['inseam'] for s in sizes if s['inseam']}
     width = 'waistband width (straight across)'
     leg = 'inseam (crotch seam to hem)'
     if conflict or len(waist) > 1 or len(inseam) > 1:
@@ -92,7 +76,7 @@ def fit_advice(item):
     length = min(inseam)
     if length < 32:
         return Advice(-1.5, f'Pass - {length:g} inch inseam is too short.', True)
-    if length < 33:
+    if length < INSEAM_TARGET:
         return _ask(f'{length:g} inch inseam is below the 33 inch target.', [leg] if waist else [width, leg], -0.9)
     if not waist:
         return _ask('Waist measurement missing.', [width], -0.6)

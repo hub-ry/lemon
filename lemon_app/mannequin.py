@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from lemon_app.measurements import render_fit
 from lemon_app.config import (
     BASES_DIR,
     BFL_ENDPOINTS,
@@ -39,6 +40,14 @@ def suggest_closet_pairings(catalog, item):
     if cat in ('outerwear', 'knits', 'tops'):
         return ['tech_black_pants' if is_olive else 'tech_olive_pants']
     return ['tech_black_pants']
+
+
+def render_identity(item, style):
+    key = item['listing_key'] if item else 'studio_closet'
+    if not item or not (item.get('measurements') or item.get('conflicts') or item.get('fit_status') == 'conflict'):
+        return key
+    fit = render_fit([item], style)
+    return f"{key}|{style.get('mannequin_figure')}|{fit}"
 
 
 def mannequin_cache_key(listing_key, closet_ids, backend='gemini', shoe_style='black leather lug-sole derbies'):
@@ -107,7 +116,14 @@ def generate_mannequin(providers, item_id=None, closet_ids=None, shoe_style='bla
     use_bfl = backend in BFL_ENDPOINTS and bool(providers.bfl_key)
     active_backend = f'flux_2_{backend}' if use_bfl else ('nb_pro' if backend == 'nb_pro' else 'gemini_31_lite')
 
-    lk = it['listing_key'] if it else 'studio_closet'
+    base_path = None
+    if it is not None and len(closet_ids) == 1 and backend != 'bfl_2x2':
+        base_name = PREBAKED_BASES.get((it.get('category'), closet_ids[0]))
+        if base_name and (BASES_DIR / base_name).is_file():
+            base_path = BASES_DIR / base_name
+
+    fit = render_fit([it] if it else [], providers.style_cfg, start=2 if base_path else 1)
+    lk = render_identity(it, providers.style_cfg)
     m_key = mannequin_cache_key(lk, closet_ids, backend=active_backend, shoe_style=shoe_style)
     out_path = providers.mannequin_cache / f'{m_key}.png'
     if out_path.is_file():
@@ -119,12 +135,6 @@ def generate_mannequin(providers, item_id=None, closet_ids=None, shoe_style='bla
             return {'ok': True, 'mannequin_url': f'/photo/mannequin/{fb_key}.png', 'cached': True, 'closet_ids': closet_ids, 'backend': 'gemini_31_lite', 'seconds': 0.0}
     if not providers.api_key and not use_bfl:
         return {'ok': False, 'error': 'Offline demo mode: set GEMINI_API_KEY or BFL_API_KEY in .env to render try-on.'}
-
-    base_path = None
-    if it is not None and len(closet_ids) == 1 and backend != 'bfl_2x2':
-        base_name = PREBAKED_BASES.get((it.get('category'), closet_ids[0]))
-        if base_name and (BASES_DIR / base_name).is_file():
-            base_path = BASES_DIR / base_name
 
     parts, bfl_imgs = [], []
     if base_path is not None and it is not None:
@@ -184,9 +194,10 @@ def generate_mannequin(providers, item_id=None, closet_ids=None, shoe_style='bla
                 + f'\n- Footwear: clean {shoe_style}.'
                 + '\nEach reference image controls ONLY its own garment slot - keep each piece\'s exact color, pattern, and seam construction independent. '
                 + 'If an outer jacket or zip hoodie is open with no base tee specified, layer a plain heavyweight white tee underneath. '
-                + 'Keep trousers relaxed and loose with clean break over the shoes. Full body head-to-shoes, zero text or watermarks.'
+                + 'Full body head-to-shoes, zero text or watermarks.'
             )
 
+    prompt += fit
     try:
         if use_bfl:
             w, h = (1408, 1408) if backend == 'bfl_2x2' else (768, 1152)
@@ -224,7 +235,8 @@ def generate_multi_item_mannequin(
 
     use_bfl = backend in BFL_ENDPOINTS and bool(providers.bfl_key)
     active_backend = f'flux_2_{backend}' if use_bfl else ('nb_pro' if backend == 'nb_pro' else 'gemini_31_lite')
-    key_src = '+'.join(sorted(it['listing_key'] for it in items)) or 'closet_only'
+    fit = render_fit(items, providers.style_cfg)
+    key_src = '+'.join(it['listing_key'] for it in items) + str(providers.style_cfg.get('mannequin_figure')) + fit
     m_key = mannequin_cache_key(f'peak:v2:{key_src}', cids, backend=active_backend, shoe_style=shoe_style)
     out_path = providers.mannequin_cache / f'{m_key}.png'
     if out_path.is_file():
@@ -269,8 +281,9 @@ def generate_multi_item_mannequin(
         + '\n'.join(f'- {d}' for d in descs)
         + f'\n- Footwear: clean {shoe_style}.'
         + '\nKeep each garment\'s exact color, pattern, and construction independent. '
-        + 'Keep trousers relaxed with clean break over shoes. Full body head-to-shoes visible, zero text or watermarks.'
+        + 'Full body head-to-shoes visible, zero text or watermarks.'
     )
+    prompt += fit
     try:
         if use_bfl:
             raw_img = call_bfl(providers.bfl_key, prompt, bfl_imgs, width=768, height=1152, endpoint=BFL_ENDPOINTS[backend])

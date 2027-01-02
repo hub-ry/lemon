@@ -11,7 +11,7 @@ from lemon_app.config import SSL_CTX, TEXT_MODEL
 from lemon_app.discovery_ops import suggest_outfit_recipes
 from lemon_app.filters import SYSTEM_PROMPT
 from lemon_app.liveness import check_listing_url
-from lemon_app.mannequin import mannequin_cache_key, suggest_closet_pairings
+from lemon_app.mannequin import mannequin_cache_key, render_identity, suggest_closet_pairings
 
 
 def check_item_liveness(catalog, store, item, ttl_hours=6):
@@ -179,9 +179,10 @@ def get_or_build_snapshot(providers, item_id, check_live=True):
     pair_ids = suggest_closet_pairings(providers.catalog, it)
     paired = [providers.catalog.closet_by_id[cid] for cid in pair_ids if cid in providers.catalog.closet_by_id]
     outfit_recipes = suggest_outfit_recipes(it, providers.catalog.closet_by_id)
-    pro_key = mannequin_cache_key(lk, pair_ids, backend='nb_pro')
+    identity = render_identity(it, providers.style_cfg)
+    pro_key = mannequin_cache_key(identity, pair_ids, backend='nb_pro')
     fast_backend = 'flux_2_bfl_4b' if providers.bfl_key else 'gemini_31_lite'
-    fast_key = mannequin_cache_key(lk, pair_ids, backend=fast_backend)
+    fast_key = mannequin_cache_key(identity, pair_ids, backend=fast_backend)
     if (providers.mannequin_cache / f'{pro_key}.png').is_file():
         m_url, m_backend = f'/photo/mannequin/{pro_key}.png', 'nb_pro'
     elif (providers.mannequin_cache / f'{fast_key}.png').is_file():
