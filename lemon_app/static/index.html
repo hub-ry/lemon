@@ -103,8 +103,8 @@
         <div class="mannequin-stage" id="mannequinStage">
           <div class="shimmer"><div class="spinner"></div>Dressing studio mannequin...</div>
         </div>
-        <div class="restyle-bar">
-          <div class="restyle-label">Closet recipes</div>
+        <details class="restyle-bar">
+          <summary>Style with your closet</summary>
           <div class="recipe-strip" id="modalRecipeStrip"></div>
           <div class="closet-chips" id="modalClosetChips"></div>
           <div class="restyle-row">
@@ -121,7 +121,7 @@
             <button type="button" class="c-chip" id="turnaroundBtn" data-action="render-mannequin" data-backend="bfl_2x2">2x2 Angles</button>
             <span id="mannequinBadge" class="badge-mono"></span>
           </div>
-        </div>
+        </details>
       </div>
 
       <div class="detail-pane" id="detailPane">
@@ -137,6 +137,21 @@
       <div class="masonry masonry-modal" id="similarBoard"></div>
     </section>
   </div>
+</dialog>
+
+<dialog id="sellerDialog" aria-labelledby="sellerHeading">
+  <form method="dialog">
+    <button class="close-btn" aria-label="Close">×</button>
+    <strong>Big Brother</strong>
+    <h2 id="sellerHeading">Ask the seller about fit?</h2>
+    <p id="sellerReason"></p>
+    <textarea id="sellerDraft" aria-label="Message to seller" rows="5"></textarea>
+    <p id="sellerStatus" role="status"></p>
+    <div class="restyle-row">
+      <button type="button" class="restyle-btn" data-action="copy-draft">Copy message</button>
+      <a id="sellerListing" target="_blank" rel="noopener noreferrer">Open listing ↗</a>
+    </div>
+  </form>
 </dialog>
 
 <script src="/static/app.js" defer></script>

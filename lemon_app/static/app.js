@@ -77,6 +77,46 @@ const pinChanges = new MutationObserver(records => {
 });
 pinChanges.observe(document.body, {subtree: true, childList: true});
 
+function listingUrl(url) {
+  try {
+    const link = new URL(url);
+    if (['http:', 'https:'].includes(link.protocol)) return link.href;
+  } catch {}
+  return '';
+}
+
+function fitLink(it, detail = false) {
+  const check = it.fit_check;
+  const label = esc(it.size || 'Check fit');
+  if (!check) return esc(it.size || '?');
+  return `<button class="fit-link" data-action="ask-fit" title="${esc(check.reason)}"
+    data-message="${esc(check.message)}" data-url="${esc(listingUrl(it.url))}"
+    aria-label="Ask seller for measurements. ${esc(check.reason)}">${detail ? 'Draft message' : label + ' ?'}</button>`;
+}
+
+function askFit(button) {
+  document.getElementById('sellerReason').textContent = button.title;
+  document.getElementById('sellerDraft').value = button.dataset.message;
+  const link = document.getElementById('sellerListing');
+  link.hidden = !button.dataset.url;
+  link.href = button.dataset.url;
+  document.getElementById('sellerStatus').textContent = 'Copy the draft and send it on the marketplace.';
+  document.getElementById('sellerDialog').showModal();
+}
+
+async function copyDraft() {
+  const text = document.getElementById('sellerDraft');
+  const status = document.getElementById('sellerStatus');
+  try {
+    await navigator.clipboard.writeText(text.value);
+    status.textContent = 'Copied. Paste it into a message on the listing.';
+  } catch {
+    text.focus();
+    text.select();
+    status.textContent = 'Select Copy, then paste it on the listing.';
+  }
+}
+
 function pinCardHtml(it) {
   const label = it.brand || it.source;
   const quip = it.quip ? `<div class="pin-quip ${esc(it.quip.tone)}">${esc(it.quip.text)}</div>` : '';
@@ -91,7 +131,7 @@ function pinCardHtml(it) {
         </button>
       </div>
       <div class="pin-foot">
-        <div class="pin-caption" title="${esc(it.title)}"><strong>${fmtPrice(it.price)}</strong> · ${esc(it.size || '?')} <span>· ${esc(label)}</span></div>
+        <div class="pin-caption" title="${esc(it.title)}"><strong>${fmtPrice(it.price)}</strong> · ${fitLink(it)} <span>· ${esc(label)}</span></div>
         <button class="pin-more" aria-label="Options for ${esc(label)}" data-action="options">•••</button>
       </div>
       ${quip}
@@ -324,6 +364,7 @@ async function openSnapshot(id, listingKey = '') {
   simBrands.innerHTML = '';
   document.getElementById('mannequinBadge').textContent = '';
 
+  document.querySelector('.restyle-bar').open = false;
   if (!modal.open) modal.showModal();
   scroll.scrollTop = 0;
 
@@ -454,23 +495,28 @@ function renderModalDetails(snap) {
         <h3 class="listing-title">${esc(it.title || 'Untitled listing')}</h3>
         <div class="listing-sub">
           <strong>${fmtPrice(it.price)}</strong> · ${esc(it.brand || 'Unbranded')} · Size ${esc(it.size || '?')} · ${esc(it.source)}
-          ${it.url ? `· <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open listing ↗</a>` : ''}
+          ${listingUrl(it.url) ? `· <a href="${esc(listingUrl(it.url))}" target="_blank" rel="noopener noreferrer">Open listing ↗</a>` : ''}
         </div>
       </div>
     </div>
 
+    ${it.fit_check && avail.status !== 'sold' ? `
+      <div class="fit-callout">
+        <strong>Big Brother</strong>
+        <div>${esc(it.fit_check.reason)} Ask the seller? ${fitLink(it, true)}</div>
+      </div>` : ''}
     <div class="verdict-box">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <span class="pill ${esc(v.verdict)}">${esc(v.verdict)} (${v.score})</span>
         <span class="pill ${esc(v.price_verdict)}">${esc(v.price_verdict)}</span>
       </div>
       <div class="quote">“${esc(v.one_liner)}”</div>
-      <div class="pillars">
+      <details><summary>Why this verdict?</summary><div class="pillars">
         <div><strong>Brand</strong>${esc(v.brand_read)}</div>
         <div><strong>Price</strong>${esc(v.price_note)}</div>
         <div><strong>Fit</strong>${esc(v.fit_note)}</div>
         <div><strong>Closet</strong>${esc(v.archetype_note)}</div>
-      </div>
+      </div></details>
     </div>`;
 }
 
@@ -722,7 +768,7 @@ async function showBlindMetrics() {
 document.addEventListener('keydown', e => {
   if (VIEW !== 'blind') return;
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target || {}).tagName)) return;
-  if (document.getElementById('snapModal').open) return;
+  if (document.querySelector('dialog[open]')) return;
   const k = (e.key || '').toLowerCase();
   if (k === 'l') voteBlind(1, false);
   else if (k === 'p') voteBlind(-1, false);
@@ -799,7 +845,7 @@ document.getElementById('showNotes').addEventListener('change', e => {
 });
 
 document.addEventListener('keydown', e => {
-  if (document.getElementById('snapModal').open) return;
+  if (document.querySelector('dialog[open]')) return;
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target || {}).tagName)) return;
   if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
     e.preventDefault();
@@ -813,6 +859,8 @@ document.addEventListener('click', e => {
   const action = target.dataset.action;
   if (itemMenu.contains(target)) itemMenu.hidePopover();
   if (action === 'options') openOptions(target);
+  else if (action === 'ask-fit') askFit(target);
+  else if (action === 'copy-draft') copyDraft();
   else if (action === 'set-view') setView(target.dataset.view);
   else if (action === 'render-mannequin') renderMannequinNow(target.dataset.backend || '');
   else if (action === 'open-snapshot') openSnapshot(Number(target.dataset.id), target.dataset.key || '');

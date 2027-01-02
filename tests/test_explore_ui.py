@@ -49,3 +49,27 @@ def test_explore_layout_and_actions(demo_client, width):
         assert page.locator('#prefaceInput').evaluate('e => e === document.activeElement')
         assert not errors
         browser.close()
+
+
+def test_seller_draft_is_optional_and_editable(demo_client):
+    demo_client.app.catalog.by_key['demo:2'].update(size='W34', title='Wool pants')
+    with playwright.sync_playwright() as pw:
+        if not Path(pw.chromium.executable_path).exists():
+            pytest.skip('Install Playwright Chromium for UI checks')
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        page.set_default_timeout(3000)
+        page.goto(demo_client.base)
+        page.locator('[data-preset="pants"]').click()
+        pin = page.locator('#view-explore [data-key="demo:2"].pin')
+        pin.locator('.fit-link').click()
+        draft = page.locator('#sellerDraft')
+        assert 'inseam' in draft.input_value()
+        assert page.locator('#sellerListing').get_attribute('href') == 'https://example.com/demo:2'
+        draft.fill('Edited draft')
+        page.keyboard.press('Escape')
+        pin.locator('.pin-open').click()
+        page.locator('#detailPane .fit-link').click()
+        assert draft.is_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        browser.close()
