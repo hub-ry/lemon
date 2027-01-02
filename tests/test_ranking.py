@@ -235,3 +235,9 @@ def test_gems_badge_matches_eligible_positive_taste_photos(demo_client):
     assert demo_client.get('/api/feed?gems=1')['total'] == 1
     demo_client.post('/api/dismiss', {'listing_key': 'demo:4'})
     assert demo_client.get('/api/feed')['gems_count'] == 0
+
+
+def test_closet_counts_historical_likes_and_passes_only(demo_client):
+    # Demo has one historical like, one pass and eight unvoted listings.
+    signals = demo_client.get('/api/closet')['taste_profile']['signals']
+    assert signals['past_votes'] == 2

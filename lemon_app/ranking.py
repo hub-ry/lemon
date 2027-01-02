@@ -412,7 +412,7 @@ class FeedEngine:
                 'body_rules': self.style_cfg.get('body_rules', DEFAULT_STYLE_CONFIG['body_rules']),
                 'gaps': self.style_cfg.get('gaps', []),
                 'signals': {
-                    'past_votes': len(self.catalog.items),
+                    'past_votes': sum(item.get('past_vote') is not None for item in self.catalog.items),
                     'closet_photos': len(self.catalog.closet),
                     'inspo_photos': len(self.catalog.inspo),
                     'active_prospects': len(prospected_items),
