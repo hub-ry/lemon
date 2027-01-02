@@ -117,6 +117,31 @@
   <div id="view-flagged" class="hidden"></div>
 </main>
 
+<dialog id="peakDetail" aria-labelledby="peakHeading">
+  <div class="peak-view">
+    <div id="peakPreview"></div>
+    <div class="peak-info">
+      <form method="dialog" class="detail-top">
+        <h2 id="peakHeading"></h2>
+        <button class="close-btn" aria-label="Close" autofocus>×</button>
+      </form>
+      <div id="peakContents"></div>
+      <div class="peak-footer">
+        <a id="peakOriginal" target="_blank" rel="noopener">Full image ↗</a>
+        <button id="deletePeak">Delete</button>
+      </div>
+      <div id="peakConfirm" hidden>
+        <p>Delete this look from Peak? Your Closet and Prospects will stay the same.</p>
+        <div class="peak-actions">
+          <button class="c-chip" id="cancelPeakDelete">Cancel</button>
+          <button class="restyle-btn" id="confirmPeakDelete">Delete from Peak</button>
+        </div>
+      </div>
+      <p id="peakError" role="alert"></p>
+    </div>
+  </div>
+</dialog>
+
 <dialog class="modal" id="snapModal">
   <div class="modal-scroll" id="snapScroll">
     <div class="modal-grid">

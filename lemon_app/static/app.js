@@ -202,9 +202,9 @@ async function loadPeakGallery() {
     archive.hidden = !earlier.length;
     archive.open = !outfits.length;
     archive.querySelector('.peak-grid').innerHTML = earlier.map(url => `
-      <a class="peak-stage" href="${esc(url)}" target="_blank" rel="noopener">
+      <button class="peak-stage" data-action="peak-detail" data-peak-id="${esc(url)}">
         <img loading="lazy" src="${esc(url)}" alt="Open earlier render">
-      </a>`).join('');
+      </button>`).join('');
   } catch {
     peakStatus.textContent = 'Could not load the gallery. Reopen Peak to retry.';
   } finally {
@@ -249,14 +249,14 @@ function peakPiece(item) {
 
 function peakCards(outfits) {
   return outfits.map(o => `
-    <article class="peak-card">
-      <div class="peak-stage">
+    <article class="peak-card" data-action="peak-detail" data-peak-id="${esc(o.peak_id)}">
+      <button class="peak-stage" aria-label="View ${esc(o.title)}">
         ${o.mannequin_url
           ? `<img loading="lazy" src="${esc(o.mannequin_url)}" alt="${esc(o.title)}">`
           : `<div class="peak-fallback" title="${esc(o.render_error || 'Preview unavailable')}">
               ${[...o.items, ...o.closet_items].filter(it => it.photo).map(it => `<img loading="lazy" src="${esc(it.photo)}" alt="${esc(it.title || it.name)}">`).join('')}
             </div>`}
-      </div>
+      </button>
       <div class="peak-body">
         <div class="peak-title-row">
           <h3>${esc(o.title)}</h3>
@@ -269,6 +269,76 @@ function peakCards(outfits) {
       </div>
     </article>`).join('');
 }
+
+const peakDetail = document.getElementById('peakDetail');
+const peakConfirm = document.getElementById('peakConfirm');
+const deletePeak = document.getElementById('deletePeak');
+const cancelPeakDelete = document.getElementById('cancelPeakDelete');
+const confirmPeakDelete = document.getElementById('confirmPeakDelete');
+const peakError = document.getElementById('peakError');
+let selectedPeak = null;
+
+function openPeakDetail(card) {
+  selectedPeak = card;
+  const preview = card.querySelector('.peak-stage > img') || card.querySelector(':scope > img');
+  const original = document.getElementById('peakOriginal');
+  original.hidden = !preview;
+  if (preview) original.href = preview.src;
+  const photo = preview || card.querySelector('.peak-fallback');
+  document.getElementById('peakPreview').replaceChildren(photo.cloneNode(true));
+  document.getElementById('peakHeading').textContent = card.querySelector('h3')?.textContent || 'Earlier render';
+  const contents = document.getElementById('peakContents');
+  contents.replaceChildren();
+  const body = card.querySelector('.peak-body');
+  if (body) {
+    for (const node of body.querySelectorAll('.peak-title-row strong, p, .peak-pieces')) {
+      contents.append(node.cloneNode(true));
+    }
+  }
+  peakError.textContent = '';
+  peakConfirm.hidden = true;
+  deletePeak.hidden = false;
+  peakDetail.showModal();
+  peakDetail.scrollTop = 0;
+}
+
+deletePeak.addEventListener('click', () => {
+  deletePeak.hidden = true;
+  peakConfirm.hidden = false;
+  cancelPeakDelete.focus();
+});
+cancelPeakDelete.addEventListener('click', () => {
+  peakConfirm.hidden = true;
+  peakError.textContent = '';
+  deletePeak.hidden = false;
+  deletePeak.focus();
+});
+peakDetail.addEventListener('click', e => {
+  if (e.target === peakDetail) peakDetail.close();
+});
+confirmPeakDelete.addEventListener('click', async () => {
+  const card = selectedPeak;
+  confirmPeakDelete.disabled = cancelPeakDelete.disabled = true;
+  try {
+    const res = await api('/api/peak_outfits/delete', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({peak_id: card.dataset.peakId}),
+    });
+    if (!res.ok) throw new Error('Delete failed');
+    if (card === selectedPeak) peakDetail.close();
+    card.remove();
+    const archive = document.getElementById('earlierRenders');
+    archive.hidden = !archive.querySelector('.peak-stage');
+    if (!peakGallery.childElementCount) {
+      archive.open = !archive.hidden;
+      if (archive.hidden) peakStatus.textContent = 'Choose Add new to generate up to three looks.';
+    }
+  } catch {
+    if (card === selectedPeak) peakError.textContent = 'Could not delete this look. Reopen Peak and try again.';
+  } finally {
+    confirmPeakDelete.disabled = cancelPeakDelete.disabled = false;
+  }
+});
 
 async function loadGems() {
   const maxP = document.getElementById('maxPriceSel').value;
@@ -913,6 +983,7 @@ document.addEventListener('click', e => {
   const action = target.dataset.action;
   if (itemMenu.contains(target)) itemMenu.hidePopover();
   if (action === 'options') openOptions(target);
+  else if (action === 'peak-detail') openPeakDetail(target);
   else if (action === 'ask-fit') askFit(target);
   else if (action === 'copy-draft') copyDraft();
   else if (action === 'set-view') setView(target.dataset.view);

@@ -157,3 +157,49 @@ def test_landscape_render_uses_full_card_height(demo_client):
         assert photo['x'] + photo['width'] / 2 == pytest.approx(frame['x'] + frame['width'] / 2, abs=1)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         browser.close()
+
+
+@pytest.mark.parametrize('earlier', [False, True])
+def test_peak_detail_delete_requires_confirmation(demo_client, earlier):
+    from lemon_app.server import LemonApp
+
+    app = demo_client.app
+    if earlier:
+        folder = app.providers.mannequin_cache
+        image = folder / 'abcdef123456789000.png'
+        image.write_bytes(Path(app.catalog.by_id[0]['path']).read_bytes())
+        archive = LemonApp(demo=True, db_path=folder.parent / 'archive.sqlite', demo_dir=folder.parent)
+        app.store, app.providers = archive.store, archive.providers
+    else:
+        demo_client.post('/api/peak_outfits', {'item_ids': [0], 'max_outfits': 1, 'render': False})
+    with playwright.sync_playwright() as pw:
+        if not Path(pw.chromium.executable_path).exists():
+            pytest.skip('Install Playwright Chromium for UI checks')
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={'width': 390 if earlier else 1440, 'height': 844})
+        page.set_default_timeout(2500)
+        posts = []
+        page.on('request', lambda req: posts.append(req.url) if req.method == 'POST' else None)
+        page.goto(demo_client.base)
+        page.locator('#navPeak').click()
+        card = page.locator('#view-peak .peak-stage')
+        card.click()
+        detail = page.locator('#peakDetail')
+        detail.wait_for()
+        assert detail.evaluate('el => el.scrollWidth <= el.clientWidth')
+        detail.get_by_role('button', name='Delete', exact=True).click()
+        detail.get_by_role('button', name='Cancel').click()
+        page.keyboard.press('Escape')
+        assert not posts
+        card.click()
+        detail.get_by_role('button', name='Delete', exact=True).click()
+        detail.get_by_role('button', name='Delete from Peak').click()
+        card.wait_for(state='detached')
+        page.reload()
+        page.locator('#navPeak').click()
+        page.locator('#peakStatus').wait_for()
+        assert not card.count()
+        assert posts == [demo_client.base + '/api/peak_outfits/delete']
+        if earlier:
+            assert image.exists()
+        browser.close()
