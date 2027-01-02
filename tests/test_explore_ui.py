@@ -111,7 +111,20 @@ def test_peak_navigation_and_closet_filters(demo_client):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.locator('#view-closet').get_by_role('button', name='Both', exact=True).click()
         assert grid.locator('[aria-pressed=true]').count() == 2
-        page.get_by_role('button', name='Peak Outfits').click()
+        posts = []
+        page.on('request', lambda req: posts.append(req.url) if req.method == 'POST' else None)
+        peak = page.get_by_role('button', name='Peak Outfits')
+        peak.click()
+        page.locator('#peakStatus').wait_for()
+        assert posts == []
+        page.get_by_role('button', name='Add new', exact=True).click()
         page.locator('.peak-card').first.wait_for()
+        count = page.locator('.peak-card').count()
+        assert posts == [demo_client.base + '/api/peak_outfits']
+        page.reload()
+        peak.click()
+        page.locator('.peak-card').first.wait_for()
+        assert page.locator('.peak-card').count() == count
+        assert len(posts) == 1
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         browser.close()

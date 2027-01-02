@@ -90,7 +90,25 @@
 
 <main>
   <div id="view-explore" class="masonry"></div>
-  <div id="view-peak" class="hidden"></div>
+  <section id="view-peak" class="hidden">
+    <div class="peak-head">
+      <h2>Peak Outfits</h2>
+      <div class="peak-actions">
+        <select id="peakBackendSel" class="sub-select" aria-label="Render model">
+          <option value="nb_pro">NB Pro</option>
+          <option value="bfl_4b">FLUX.2 4B</option>
+        </select>
+        <button class="restyle-btn" id="addPeak" title="Generate up to three looks from Explore and your closet">Add new</button>
+      </div>
+    </div>
+    <p id="peakStatus" role="status"></p>
+    <div class="peak-grid" id="peakGallery"></div>
+    <details id="earlierRenders" hidden>
+      <summary>Earlier renders</summary>
+      <p>Older Peak outfits and individual try-ons were saved together without listing details.</p>
+      <div class="peak-grid"></div>
+    </details>
+  </section>
   <div id="view-gems" class="masonry hidden"></div>
   <div id="view-blind" class="hidden"></div>
   <div id="view-prospects" class="hidden"></div>

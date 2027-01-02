@@ -29,7 +29,6 @@ async function api(url, opts) {
 }
 
 let LAST_FEED_IDS = [];
-let peakPending = false;
 
 function setView(v) {
   VIEW = v;
@@ -47,7 +46,7 @@ function setView(v) {
   document.getElementById('subbar').classList.toggle('hidden', v !== 'explore');
   if (v !== 'explore') document.getElementById('lensStrip').classList.add('hidden');
   if (v === 'explore') loadFeed();
-  else if (v === 'peak') loadPeakOutfits(false);
+  else if (v === 'peak') loadPeakGallery();
   else if (v === 'gems') loadGems();
   else if (v === 'blind') loadBlindQueue();
   else if (v === 'prospects') loadProspects();
@@ -187,52 +186,75 @@ async function loadFeed() {
     : '<p style="color:var(--muted);padding:24px 0">No matches. Try clearing your filters.</p>';
 }
 
-async function loadPeakOutfits(forceRegen = false) {
-  const el = document.getElementById('view-peak');
-  if (peakPending || (!forceRegen && el.querySelector('.peak-card'))) return;
-  peakPending = true;
-  const backendSel = document.getElementById('peakBackendSel');
-  const backend = backendSel ? backendSel.value : 'nb_pro';
-  el.innerHTML = '<div class="shimmer" role="status"><div class="spinner"></div>Putting looks together…</div>';
+const addPeak = document.getElementById('addPeak');
+const peakModel = document.getElementById('peakBackendSel');
+const peakStatus = document.getElementById('peakStatus');
+const peakGallery = document.getElementById('peakGallery');
+
+async function loadPeakGallery() {
+  if (addPeak.disabled) return;
+  addPeak.disabled = true;
+  try {
+    const {outfits, earlier_renders: earlier} = await api('/api/peak_outfits');
+    peakGallery.innerHTML = peakCards(outfits);
+    peakStatus.textContent = outfits.length || earlier.length ? '' : 'Choose Add new to generate up to three looks.';
+    const archive = document.getElementById('earlierRenders');
+    archive.hidden = !earlier.length;
+    archive.open = !outfits.length;
+    archive.querySelector('.peak-grid').innerHTML = earlier.map(url => `
+      <a class="peak-stage" href="${esc(url)}" target="_blank" rel="noopener">
+        <img loading="lazy" src="${esc(url)}" alt="Open earlier render">
+      </a>`).join('');
+  } catch {
+    peakStatus.textContent = 'Could not load the gallery. Reopen Peak to retry.';
+  } finally {
+    addPeak.disabled = false;
+  }
+}
+
+addPeak.addEventListener('click', async () => {
+  if (addPeak.disabled) return;
+  addPeak.disabled = peakModel.disabled = true;
+  peakStatus.textContent = 'Generating up to three new looks…';
   try {
     const res = await api('/api/peak_outfits', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ item_ids: LAST_FEED_IDS, max_outfits: 3, render: true, backend }),
+      body: JSON.stringify({ item_ids: LAST_FEED_IDS, max_outfits: 3, render: true, backend: peakModel.value }),
     });
-    renderPeakOutfits(res, backend);
+    if (!res.ok) {
+      peakStatus.textContent = res.error || 'No outfits generated.';
+      return;
+    }
+    peakGallery.insertAdjacentHTML('afterbegin', peakCards(res.outfits));
+    peakStatus.textContent = res.outfits.some(o => !o.mannequin_url)
+      ? 'Some previews were unavailable. The outfit pieces are saved.' : '';
   } catch {
-    renderPeakOutfits({error: 'Could not load outfits. Try again.'}, backend);
+    peakStatus.textContent = 'Connection interrupted. Reopen Peak to check for saved looks.';
   } finally {
-    peakPending = false;
+    addPeak.disabled = peakModel.disabled = false;
   }
+});
+
+function peakPiece(item) {
+  const photo = item.photo ? `<img loading="lazy" src="${esc(item.photo)}" alt="">` : '';
+  if (item.kind === 'closet') {
+    return `<div class="peak-piece">${photo}<span>${esc(item.name.split('(')[0].trim())} · Owned</span></div>`;
+  }
+  const caption = `<span><strong>${esc(item.brand || 'Vintage')}</strong> · ${fmtPrice(item.price)}</span>`;
+  if (item.id == null) return `<div class="peak-piece">${caption} · Unavailable</div>`;
+  return `<button type="button" class="peak-piece" data-action="open-snapshot" data-id="${item.id}"
+    data-key="${esc(item.listing_key)}">${photo}${caption}</button>`;
 }
 
-function renderPeakOutfits(res, backend) {
-  const el = document.getElementById('view-peak');
-  const outfits = (res && res.outfits) || [];
-  const head = `
-    <div class="peak-head">
-      <h2>Peak Outfits</h2>
-      <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
-        <select id="peakBackendSel" class="sub-select" aria-label="Render model">
-          <option value="nb_pro">NB Pro</option>
-          <option value="bfl_4b" ${backend === 'bfl_4b' ? 'selected' : ''}>FLUX.2 4B</option>
-        </select>
-        <button class="restyle-btn" data-action="regen-peak">New looks</button>
-      </div>
-    </div>`;
-  if (!outfits.length) {
-    el.innerHTML = head + `<div class="section-box"><p style="color:var(--muted)">${esc((res && res.error) || 'No peak outfits generated yet.')}</p></div>`;
-    return;
-  }
-  const cards = outfits.map(o => `
+function peakCards(outfits) {
+  return outfits.map(o => `
     <article class="peak-card">
       <div class="peak-stage">
         ${o.mannequin_url
-          ? `<img src="${o.mannequin_url}" alt="${esc(o.title)}">`
+          ? `<img loading="lazy" src="${esc(o.mannequin_url)}" alt="${esc(o.title)}">`
           : `<div class="peak-fallback" title="${esc(o.render_error || 'Preview unavailable')}">
-              ${[...o.items, ...o.closet_items].map(it => `<img src="${esc(it.photo)}" alt="${esc(it.title || it.name)}">`).join('')}
+              ${[...o.items, ...o.closet_items].filter(it => it.photo).map(it => `<img loading="lazy" src="${esc(it.photo)}" alt="${esc(it.title || it.name)}">`).join('')}
             </div>`}
       </div>
       <div class="peak-body">
@@ -242,12 +264,10 @@ function renderPeakOutfits(res, backend) {
         </div>
         <p style="margin:0;font-size:14px;color:var(--muted)">${esc(o.note)}</p>
         <div class="peak-pieces">
-          ${o.items.map(it => `<button type="button" class="peak-piece" data-action="open-snapshot" data-id="${it.id}" data-key="${esc(it.listing_key)}"><img src="${it.photo}" alt=""><span><strong>${esc(it.brand || 'Vintage')}</strong> · ${fmtPrice(it.price)}</span></button>`).join('')}
-          ${o.closet_items.map(c => `<div class="peak-piece" style="cursor:default"><img src="${c.photo}" alt=""><span>${esc(c.name.split('(')[0].trim())} · Owned</span></div>`).join('')}
+          ${[...o.items, ...o.closet_items].map(peakPiece).join('')}
         </div>
       </div>
     </article>`).join('');
-  el.innerHTML = head + `<div class="peak-grid">${cards}</div>`;
 }
 
 async function loadGems() {
@@ -903,7 +923,6 @@ document.addEventListener('click', e => {
   else if (action === 'clear-lens') clearLens();
   else if (action === 'clear-nudge') { document.getElementById('prefaceInput').value = ''; loadFeed(); }
   else if (action === 'filter-brand') filterBrand(target.dataset.brand || '');
-  else if (action === 'regen-peak') loadPeakOutfits(true);
   else if (action === 'apply-recipe') applyRecipe(Number(target.dataset.idx));
   else if (action === 'toggle-modal-closet') toggleModalCloset(target.dataset.closetId || '');
   else if (action === 'close-modal') document.getElementById('snapModal')?.close();
