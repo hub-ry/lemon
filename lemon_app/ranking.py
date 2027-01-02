@@ -2,10 +2,11 @@
 import base64
 import hashlib
 import threading
+from dataclasses import replace
 
 import numpy as np
 
-from lemon_app.big_brother import fit_advice, purchase_advice, within_budget
+from lemon_app.big_brother import fit_advice
 from lemon_app.boards import DiscoverBoards
 from lemon_app.config import DEFAULT_STYLE_CONFIG, LENS_CROP_DIR
 from lemon_app.discovery_ops import (
@@ -15,17 +16,14 @@ from lemon_app.discovery_ops import (
     diversify_feed,
     effective_max_price,
     parse_nudge,
-    search_patterns,
 )
-from lemon_app.requests_queue import same_link
+from lemon_app.feed import Eligibility, FeedFilters, Match, Search, SessionSignals, VisualSeed, is_gem, listing_card
 
-PHOTO_QUALITY_CUTOFF = 0.68
 CLICK_DECAY = 0.78
 CLICK_WEIGHT = 0.45
 UNSAVED_WEIGHT = 0.15
 PROSPECT_WEIGHT = 0.65
 SEARCH_EXACT_WEIGHT = 1.6
-SEARCH_EXPANDED_WEIGHT = 0.35
 
 
 class FeedEngine:
@@ -80,15 +78,7 @@ class FeedEngine:
             self.lens_queries[lid] = entry
             if len(self.lens_queries) > 32:
                 del self.lens_queries[next(iter(self.lens_queries))]
-        prospects = self.store.get_prospects_map()
-        seen_brands = set(self.catalog.liked_brands) | {
-            (self.catalog.by_key[lk]['brand'] or '').strip().lower()
-            for lk in prospects if lk in self.catalog.by_key
-        }
-        sims = self.catalog.vectors @ vec
-        discovered = discover_brands_for_scores(
-            self.catalog.items, sims, self.catalog.brand_med, seen_brands=seen_brands,
-        )
+        discovered = self._brands(vec, self.store.get_prospects_map())
         return {
             'ok': True,
             'lens_id': lid,
@@ -105,29 +95,30 @@ class FeedEngine:
         if q_entry is not None:
             slot = q_entry.get('seg', {}).get('slot')
             slot_txt = f' ({slot})' if slot else ''
-            return {
-                'vec': q_entry['vec'],
-                'label': f"Lens{slot_txt}: {q_entry['label']}",
-                'lens_mode': True,
-                'crop_url': q_entry.get('crop_url'),
-                'slot': q_entry['requested_slot'],
-                'views': q_entry['views'],
-                'has_crop': bool(q_entry.get('crop_url')),
-            }
+            return VisualSeed(q_entry['vec'], f"Lens{slot_txt}: {q_entry['label']}", True,
+                              q_entry['crop_url'], q_entry['requested_slot'], q_entry['views'])
         if inspo_id:
             iv, ilbl = self._get_inspo_vec(inspo_id)
             if iv is not None:
-                return {'vec': iv, 'label': f'Inspo Lens: {ilbl}', 'lens_mode': True, 'crop_url': None, 'slot': None}
+                return VisualSeed(iv, f'Inspo Lens: {ilbl}', lens_mode=True)
         if seed_id is not None and seed_id in self.catalog.by_id:
-            return {
-                'vec': self.catalog.vectors[seed_id],
-                'label': self.catalog.by_id[seed_id]['title'],
-                'lens_mode': False,
-                'crop_url': None,
-                'slot': None,
-                'embedding_mode': self.catalog.by_id[seed_id].get('embedding_mode'),
-            }
-        return {'vec': None, 'label': None, 'lens_mode': False, 'crop_url': None, 'slot': None, 'embedding_mode': None}
+            item = self.catalog.by_id[seed_id]
+            return VisualSeed(self.catalog.vectors[seed_id], item['title'], embedding_mode=item.get('embedding_mode'))
+        return VisualSeed()
+
+    def _brands(self, vector, prospects, mode=None, limit=8):
+        if vector is None:
+            return []
+        seen = set(self.catalog.liked_brands) | {
+            (self.catalog.by_key[lk]['brand'] or '').strip().lower()
+            for lk in prospects if lk in self.catalog.by_key
+        }
+        sims = self.catalog.vectors @ vector
+        if mode:
+            compat = [it.get('embedding_mode', mode) == mode for it in self.catalog.items]
+            sims = np.where(compat, sims, -1.0)
+        return discover_brands_for_scores(self.catalog.items, sims, self.catalog.brand_med,
+                                          seen_brands=seen, max_brands=limit)
 
     @staticmethod
     def _unsaved_penalties(recent_clicks, prospects):
@@ -156,107 +147,55 @@ class FeedEngine:
                 key = (it_p['category'], it_p.get('embedding_mode', 'raw'))
                 prospect_by_cat.setdefault(key, []).append(self.catalog.vectors[it_p['id']])
         prospect_mats = {key: np.vstack(vs) for key, vs in prospect_by_cat.items()}
-        return click_mat, click_w, prospect_mats, np.array(click_modes) if click_modes else None
+        return SessionSignals(click_mat, click_w, prospect_mats, np.array(click_modes) if click_modes else None)
 
-    @staticmethod
-    def _passes_feed_filters(it, ctx):
-        """Apply deterministic availability, quality, cohort, price, and text-nudge gates."""
-        lk = it['listing_key']
-        if lk in ctx['dismissed'] or lk in ctx['sold_keys']:
-            return False, None
-        auth = it.get('auth')
-        if auth and auth.get('label') in ('AI_GENERATED', 'STOCK_DROPSHIP'):
-            return False, None
-        if ctx['strict_fit'] and not it['in_size_ok']:
-            return False, None
-        pq = float(it.get('photo_quality', 0.78))
-        is_low_q = pq < PHOTO_QUALITY_CUTOFF
-        if ctx['gems_only'] and (not is_low_q or it['taste_score'] <= 0):
-            return False, None
-        if not ctx['gems_only'] and ctx['seed_vec'] is None and not ctx['board'] and not ctx['request'] and is_low_q:
-            return False, None
-        if ctx['hide_pants'] and it['category'] == 'pants':
-            return False, None
-        # Never mix already-voted training archive items into default live Explore.
-        cohort = ctx['cohort']
-        if it.get('is_training_item') and cohort != 'archive' and not ctx['board']:
-            return False, None
-        if cohort == 'fresh' and not it.get('is_fresh'):
-            return False, None
-        if cohort == 'archive' and it.get('is_fresh'):
-            return False, None
-        if cohort not in ('', 'all', 'fresh', 'archive') and it.get('cohort') != cohort:
-            return False, None
-        direct = ctx['link'] and same_link(it.get('url'), ctx['link'])
-        if not direct and ctx['eff_category'] and it['category'] != ctx['eff_category']:
-            return False, None
-        cap = effective_max_price(it['category']) if ctx['use_bands'] else ctx['eff_max_price']
-        if not within_budget(it, cap):
-            return False, None
-        if ctx['eff_min_price'] is not None and (it['price'] is None or it['price'] < ctx['eff_min_price']):
-            return False, None
-        if ctx['board'] and (lk not in ctx['prospects'] or ctx['prospects'][lk]['board'] != ctx['board']):
-            return False, None
+    def _score_candidate(self, item, seed: VisualSeed, signals: SessionSignals, match: Match):
+        idx = item['id']
+        vec = self.catalog.vectors[idx]
+        taste = item['taste_score']
+        if seed.views is not None:
+            similarities = seed.views @ vec
+            if seed.crop_url:
+                similarities[-1] -= 0.05
+            return 12 * float(similarities.max()) + 0.04 * taste
+        if seed.vec is not None:
+            compatible = not seed.embedding_mode or item.get('embedding_mode') == seed.embedding_mode
+            similarity = float(vec @ seed.vec) if compatible else 0.0
+            return similarity * 4.0 + 0.15 * taste + match.boost(0.9)
 
-        hay = f"{it['title']} {it['brand']} {it['category']} {it['size']}".lower()
-        if ctx['exclude_terms'] and any(ex in hay for ex in ctx['exclude_terms']):
-            return False, None
-        exact_hits = sum(1 for w in ctx['include_terms'] if w in hay)
-        exp_hits = sum(1 for w in ctx['expanded_terms'] if w in hay)
-        patterns = ctx['search_patterns']
-        hits = sum(bool(pattern.search(hay)) for pattern in patterns)
-        similar = False
-        if ctx['link']:
-            similar = not direct
-        elif hits < len(patterns):
-            if not ctx['request']:
-                return False, None
-            similar = True
-        elif ctx['request'] and not patterns and not ctx['has_constraints']:
-            return False, None
-        if similar and not hits and not ctx['eff_category']:
-            return False, None
-        return True, (pq, exact_hits, exp_hits, similar, hits)
+        affinity = self.catalog.inspo_affinity
+        inspo = float(affinity[idx]) if not self.boards.legacy and idx < len(affinity) else 0.0
+        # Price belongs in purchase advice, never in the learned taste weights.
+        score = combine_rank_score(taste, inspo, 0.0, self.catalog.rank_weights)
+        score += float(self.boards.bias[idx])
+        mode = item.get('embedding_mode', 'raw')
+        if signals.clicks is not None:
+            mask = signals.modes == mode
+            if mask.any():
+                score += CLICK_WEIGHT * float(((signals.clicks[mask] @ vec) * signals.weights[mask]).max())
+        saved = signals.prospects.get((item['category'], mode))
+        if saved is not None:
+            score += PROSPECT_WEIGHT * float((saved @ vec).max())
+        return score + match.boost(SEARCH_EXACT_WEIGHT)
 
-    def _score_candidate(self, it, ctx, exact_hits, exp_hits):
-        """Score a single surviving listing using shared OOF weights or visual-seed similarity."""
-        vec = self.catalog.vectors[it['id']]
-        include_terms = ctx['include_terms']
-
-        if ctx['seed_vec'] is not None:
-            if ctx['views'] is not None:
-                similarities = ctx['views'] @ vec
-                if ctx['has_crop']:
-                    similarities[-1] -= 0.05
-                return 12 * float(similarities.max()) + 0.04 * it['taste_score']
-            seed_mode = ctx.get('seed_mode')
-            sim_val = float(vec @ ctx['seed_vec']) if (not seed_mode or it.get('embedding_mode') == seed_mode) else 0.0
-            score = sim_val * 4.0 + 0.15 * it['taste_score']
-            if include_terms:
-                score += 0.9 * (exact_hits / len(include_terms)) + SEARCH_EXPANDED_WEIGHT * min(exp_hits, 3)
-            return score
-
-        mode = it.get('embedding_mode', 'raw')
-        inspo_sim = float(self.catalog.inspo_affinity[it['id']]) if it['id'] < len(self.catalog.inspo_affinity) else 0.0
-        # The vote model learned to reward higher prices. Apply value only in purchase_advice.
-        if self.boards.legacy:
-            inspo_sim = 0.0
-        score = combine_rank_score(it['taste_score'], inspo_sim, 0.0, self.catalog.rank_weights)
-        score += float(self.boards.bias[it['id']])
-        if ctx['click_mat'] is not None:
-            click_modes = ctx.get('click_modes')
-            if click_modes is None:
-                score += CLICK_WEIGHT * float(((ctx['click_mat'] @ vec) * ctx['click_w']).max())
-            else:
-                same_mode = click_modes == mode
-                if same_mode.any():
-                    score += CLICK_WEIGHT * float(((ctx['click_mat'][same_mode] @ vec) * ctx['click_w'][same_mode]).max())
-        cat_p_mat = ctx['prospect_mats'].get((it['category'], mode))
-        if cat_p_mat is not None:
-            score += PROSPECT_WEIGHT * float((cat_p_mat @ vec).max())
-        if include_terms:
-            score += SEARCH_EXACT_WEIGHT * (exact_hits / len(include_terms)) + SEARCH_EXPANDED_WEIGHT * min(exp_hits, 3)
-        return score
+    def _candidates(self, filters: FeedFilters, signals, prospects, penalties):
+        primary, alternatives = [], []
+        for item in self.catalog.items:
+            key = item['listing_key']
+            prospect = prospects.get(key)
+            match = filters.match(item, prospect)
+            if match is None:
+                continue
+            advice = filters.eligibility.review(item)
+            if advice is None:
+                continue
+            score = self._score_candidate(item, filters.seed, signals, match)
+            score += advice.adjustment * (0.15 if filters.seed.views is not None else 1.0)
+            if match.similar:
+                score += match.hits
+            target = alternatives if match.similar else primary
+            target.append((score - penalties.get(key, 0), listing_card(item, advice, prospect)))
+        return primary, alternatives
 
     def query_feed(
         self, q='', category='', max_price=None, price_mode='bands', strict_fit=True,
@@ -269,85 +208,23 @@ class FeedEngine:
         recent_clicks = self.store.get_recent_clicks(limit=10)
         penalties = self._unsaved_penalties(recent_clicks, prospects)
         positive = [ev for ev in recent_clicks if not ev.get('unsaved') and ev['listing_key'] not in penalties]
-        click_mat, click_w, prospect_mats, click_modes = self._build_session_signals(prospects, positive)
-
+        signals = self._build_session_signals(prospects, positive)
         seed = self._resolve_seed(lens_id=lens_id, inspo_id=inspo_id, seed_id=seed_id)
-        if request:
-            q = request['query']
+        q = request['query'] if request else q
         nudge = parse_nudge(q)
-        slot_cat = 'pants' if seed['slot'] == 'pants' else ''
-        eff_category = nudge['category'] or category or slot_cat
-        eff_max_price = min((p for p in (nudge['max_price'], max_price) if p is not None), default=None)
-        ctx = {
-            'request': request,
-            'link': request['text'] if request and request['kind'] == 'link' else '',
-            'has_constraints': any(nudge[k] for k in ('exclude', 'category', 'min_price', 'max_price')),
-            'prospects': prospects,
-            'dismissed': dismissed,
-            'sold_keys': sold_keys,
-            'strict_fit': strict_fit,
-            'gems_only': gems_only,
-            'seed_vec': seed['vec'],
-            'views': seed.get('views'),
-            'has_crop': seed.get('has_crop'),
-            'seed_mode': seed.get('embedding_mode'),
-            'board': board,
-            'cohort': cohort,
-            'eff_category': eff_category,
-            'eff_max_price': eff_max_price,
-            'eff_min_price': nudge['min_price'],
-            'use_bands': eff_max_price is None and price_mode == 'bands',
-            'hide_pants': hide_pants_default and not eff_category and not q and not request and not board and not gems_only and seed['vec'] is None,
-            'include_terms': nudge['include'],
-            'search_patterns': search_patterns(nudge['include']),
-            'expanded_terms': nudge['expanded'],
-            'exclude_terms': nudge['exclude'],
-            'click_mat': click_mat,
-            'click_w': click_w,
-            'click_modes': click_modes,
-            'prospect_mats': prospect_mats,
-        }
-
-        # The tools badge follows the Gems tab's own price and fit controls.
-        gems_ctx = dict(ctx, gems_only=True, request=None, link='', board='', seed_vec=None, cohort='all',
-                        hide_pants=False, eff_category='', eff_min_price=None,
-                        eff_max_price=max_price, use_bands=max_price is None and price_mode == 'bands',
-                        include_terms=[], expanded_terms=[], search_patterns=[], exclude_terms=[])
-        similar_candidates = []
-        gems_count = 0
-        candidates = []
-        for it in self.catalog.items:
-            if self._passes_feed_filters(it, gems_ctx)[0] and not (strict_fit and purchase_advice(it).misfit):
-                gems_count += 1
-            ok, match = self._passes_feed_filters(it, ctx)
-            if not ok:
-                continue
-            pq, exact_hits, exp_hits, similar, hits = match
-            advice = purchase_advice(it)
-            if strict_fit and advice.misfit and not board and cohort != 'archive':
-                continue
-            rank_score = self._score_candidate(it, ctx, exact_hits, exp_hits)
-            rank_score += advice.adjustment * (0.15 if ctx['views'] is not None else 1.0)
-            lk = it['listing_key']
-            p_info = prospects.get(lk)
-            target = similar_candidates if similar else candidates
-            if similar:
-                rank_score += hits
-            target.append((rank_score - penalties.get(lk, 0), {
-                'id': it['id'], 'listing_key': lk, 'source': it['source'],
-                'title': it['title'], 'brand': it['brand'], 'size': it['size'],
-                'price': it['price'], 'category': it['category'], 'deal': it.get('deal'),
-                'url': it['url'], 'photo': it['photo'],
-                'prospected': p_info is not None,
-                'board': p_info['board'] if p_info else 'Dark',
-                'taste_score': it['taste_score'],
-                'embedding_mode': it.get('embedding_mode', 'raw'),
-                'photo_quality': pq,
-                'fit_check': advice.fit_check, 'purchase_adjustment': advice.adjustment, 'quip': advice.quip(it),
-                'expert_verdict': it['expert']['verdict'] if it['expert'] else None,
-            }))
-
-        if seed['vec'] is None and not eff_category and not board:
+        category = nudge['category'] or category or ('pants' if seed.slot == 'pants' else '')
+        search = Search.from_nudge(nudge, category, request)
+        maximum = min((p for p in (nudge['max_price'], max_price) if p is not None), default=None)
+        # The Gems badge follows its own tab's price and fit settings.
+        base = Eligibility(dismissed | sold_keys, strict_fit, price_mode, max_price)
+        gems_count = sum(1 for it in self.catalog.items if is_gem(it) and base.review(it) is not None)
+        eligibility = replace(base, maximum=maximum, minimum=nudge['min_price'],
+                              archive=cohort == 'archive', saved=bool(board))
+        plain = seed.vec is None and not category and not board
+        hide_pants = hide_pants_default and plain and not (q or request or gems_only)
+        filters = FeedFilters(eligibility, search, seed, cohort, board, gems_only, hide_pants)
+        candidates, similar_candidates = self._candidates(filters, signals, prospects, penalties)
+        if plain:
             ranked_items = diversify_feed(
                 candidates, limit=limit, max_cat_run=1, max_brand_run=1, vectors=self.catalog.vectors,
             )
@@ -355,25 +232,15 @@ class FeedEngine:
             candidates.sort(key=lambda pair: -pair[0])
             ranked_items = [c[1] for c in candidates[:limit]]
 
-        discovered_brands = []
-        if seed['vec'] is not None:
-            seen_brands = set(self.catalog.liked_brands) | {
-                (self.catalog.by_key[lk]['brand'] or '').strip().lower()
-                for lk in prospects if lk in self.catalog.by_key
-            }
-            discovered_brands = discover_brands_for_scores(
-                self.catalog.items, self.catalog.vectors @ seed['vec'], self.catalog.brand_med, seen_brands=seen_brands,
-            )
-
         return {
             'total': len(candidates),
             'items': ranked_items,
             'request': request,
             'similar': [row for _, row in sorted(similar_candidates, key=lambda x: -x[0])[:20]],
-            'seed': seed['label'],
-            'lens_mode': seed['lens_mode'],
-            'lens_crop_url': seed['crop_url'],
-            'discovered_brands': discovered_brands,
+            'seed': seed.label,
+            'lens_mode': seed.lens_mode,
+            'lens_crop_url': seed.crop_url,
+            'discovered_brands': self._brands(seed.vec, prospects),
             'parsed_nudge': nudge,
             'category_caps': CATEGORY_PRICE_CAPS,
             'prospect_count': len(prospects),
@@ -396,44 +263,20 @@ class FeedEngine:
         dismissed = self.store.get_dismissed_set()
         sold_keys = self.store.get_sold_keys()
         penalties = self._unsaved_penalties(self.store.get_recent_clicks(limit=10), prospects)
-        use_bands = (max_price is None and price_mode == 'bands')
-
+        eligibility = Eligibility(dismissed | sold_keys, strict_fit, price_mode, max_price)
         candidates = []
         for it in self.catalog.items:
-            if it['id'] == item_id or it.get('is_training_item'):
+            if it['id'] == item_id or (seed_mode and it.get('embedding_mode', seed_mode) != seed_mode):
                 continue
-            if seed_mode and it.get('embedding_mode') and it['embedding_mode'] != seed_mode:
+            advice = eligibility.review(it)
+            if advice is None:
                 continue
             lk = it['listing_key']
-            if lk in dismissed or lk in sold_keys:
-                continue
-            auth = it.get('auth')
-            if auth and auth.get('label') in ('AI_GENERATED', 'STOCK_DROPSHIP'):
-                continue
-            if strict_fit and not it['in_size_ok']:
-                continue
-            cap = effective_max_price(it['category']) if use_bands else max_price
-            if not within_budget(it, cap):
-                continue
-
-            advice = purchase_advice(it)
-            if strict_fit and advice.misfit:
-                continue
-            vec = self.catalog.vectors[it['id']]
-            sim = float(vec @ seed_vec)
-            same_cat_bonus = 0.12 if it['category'] == seed_it['category'] else 0.0
-            score = advice.adjustment + sim * 4.0 + same_cat_bonus + 0.15 * it['taste_score']
-            p_info = prospects.get(lk)
-            candidates.append((score - penalties.get(lk, 0), {
-                'id': it['id'], 'listing_key': lk, 'source': it['source'],
-                'title': it['title'], 'brand': it['brand'], 'size': it['size'],
-                'price': it['price'], 'category': it['category'], 'deal': it.get('deal'),
-                'url': it['url'], 'photo': it['photo'],
-                'prospected': p_info is not None,
-                'board': p_info['board'] if p_info else 'Saved',
-                'fit_check': advice.fit_check, 'purchase_adjustment': advice.adjustment, 'quip': advice.quip(it),
-                'similarity': round(sim, 3),
-            }))
+            sim = float(self.catalog.vectors[it['id']] @ seed_vec)
+            bonus = 0.12 if it['category'] == seed_it['category'] else 0.0
+            score = advice.adjustment + sim * 4.0 + bonus + 0.15 * it['taste_score']
+            card = listing_card(it, advice, prospects.get(lk), similarity=sim)
+            candidates.append((score - penalties.get(lk, 0), card))
 
         # Apply Visual MMR without forcing cross-category balance so the board stays visually tight.
         candidates.sort(key=lambda pair: -pair[0])
@@ -447,17 +290,7 @@ class FeedEngine:
             if len(picked) >= limit:
                 break
 
-        seen_brands = set(self.catalog.liked_brands) | {
-            (self.catalog.by_key[lk]['brand'] or '').strip().lower()
-            for lk in prospects if lk in self.catalog.by_key
-        }
-        sims = self.catalog.vectors @ seed_vec
-        if seed_mode:
-            compat = np.array([it.get('embedding_mode', seed_mode) == seed_mode for it in self.catalog.items], dtype=bool)
-            sims = np.where(compat, sims, -1.0)
-        discovered = discover_brands_for_scores(
-            self.catalog.items, sims, self.catalog.brand_med, seen_brands=seen_brands, max_brands=6,
-        )
+        discovered = self._brands(seed_vec, prospects, mode=seed_mode, limit=6)
         return {
             'seed_id': item_id,
             'seed_title': seed_it['title'],
