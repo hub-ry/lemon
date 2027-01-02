@@ -7,7 +7,8 @@ let LENS_ID = '';
 let CLOSET_DATA = null;
 let CURRENT_SNAP = null;
 let MODAL_CLOSET_IDS = [];
-let STUDIO_IDS = ['yzy_zipup', 'tech_black_pants'];
+let closetFilter = 'both';
+const studioSelection = new Set();
 let BLIND_QUEUE = [];
 let BLIND_COHORT = '';
 let BLIND_RATED = 0;
@@ -127,7 +128,7 @@ function pinCardHtml(it) {
           <img src="${it.photo}" loading="lazy" alt="${esc(it.title || label)}">
         </button>
         <button class="prospect-btn ${it.prospected ? 'saved' : ''}" data-action="toggle-prospect" data-key="${esc(it.listing_key)}">
-          ${it.prospected ? 'Saved ✓' : 'Save'}
+          ${it.prospected ? 'Prospect ✓' : 'Add to Prospects'}
         </button>
       </div>
       <div class="pin-foot">
@@ -147,7 +148,7 @@ function openOptions(btn) {
   pin.append(itemMenu);
   itemMenu.innerHTML = `
     ${note ? `<p>${esc(note)}</p>` : ''}
-    <button class="${saved ? 'saved' : ''}" data-action="toggle-prospect" data-key="${key}">${saved ? 'Remove from Saved' : 'Save'}</button>
+    <button class="${saved ? 'saved' : ''}" data-action="toggle-prospect" data-key="${key}">${saved ? 'Remove from Prospects' : 'Add to Prospects'}</button>
     <button data-action="dismiss-pin" data-key="${key}">Hide listing</button>`;
   itemMenu.showPopover({source: btn});
   const r = btn.getBoundingClientRect();
@@ -171,7 +172,7 @@ async function loadFeed() {
   const data = await api('/api/feed?' + params);
   if (request !== feedRequest) return;
   LAST_FEED_IDS = (data.items || []).map(it => it.id);
-  document.getElementById('navProspects').title = data.prospect_count ? `Saved (${data.prospect_count})` : 'Saved';
+  document.getElementById('navProspects').title = data.prospect_count ? `Prospects (${data.prospect_count})` : 'Prospects';
   document.getElementById('navGems').textContent = data.gems_count ? `Hidden Gems (${data.gems_count})` : 'Hidden Gems';
   document.getElementById('navFlagged').textContent = data.flagged_count ? `Flagged (${data.flagged_count})` : 'Flagged';
   document.getElementById('navBlind').textContent = data.fresh_count ? `Blind Eval (${data.fresh_count})` : 'Blind Eval';
@@ -326,13 +327,14 @@ async function toggleProspect(btn, key) {
   document.querySelectorAll('[data-action="toggle-prospect"]').forEach(button => {
     if (button.dataset.key !== key) return;
     button.classList.toggle('saved', !isSaved);
-    button.textContent = isSaved ? 'Save' : 'Saved ✓';
+    button.textContent = isSaved ? 'Add to Prospects' : 'Prospect ✓';
     button.closest('.pin')?.classList.toggle('is-prospected', !isSaved);
   });
   const c = await api('/api/closet');
   CLOSET_DATA = c;
   if (VIEW === 'prospects') renderProspects();
-  document.getElementById('navProspects').title = c.prospects.length ? `Saved (${c.prospects.length})` : 'Saved';
+  if (VIEW === 'closet') renderStudioGrid();
+  document.getElementById('navProspects').title = c.prospects.length ? `Prospects (${c.prospects.length})` : 'Prospects';
 }
 
 async function dismissPin(btn, key) {
@@ -481,7 +483,7 @@ function renderModalDetails(snap) {
     <div class="detail-top">
       <div style="display:flex;gap:8px;align-items:center">
         <button class="prospect-btn ${it.prospected ? 'saved' : ''}" data-action="toggle-prospect" data-key="${esc(it.listing_key)}">
-          ${it.prospected ? 'Saved ✓' : 'Save'}
+          ${it.prospected ? 'Prospect ✓' : 'Add to Prospects'}
         </button>
         ${availPill}
       </div>
@@ -538,7 +540,7 @@ function renderProspects() {
   const data = CLOSET_DATA;
   const el = document.getElementById('view-prospects');
   if (!data || !data.prospects.length) {
-    el.innerHTML = '<div class="section-box"><h2>No saved pieces yet</h2><p style="color:var(--muted)">Save items from Explore to collect candidates here.</p></div>';
+    el.innerHTML = '<div class="section-box"><h2>No prospects yet</h2><p style="color:var(--muted)">Add pieces from Explore to try them with your clothes.</p></div>';
     return;
   }
   const cats = ['', 'outerwear', 'pants', 'knits', 'tops', 'accessories'];
@@ -557,51 +559,84 @@ async function loadCloset() {
   const data = await api('/api/closet');
   CLOSET_DATA = data;
   document.getElementById('view-closet').innerHTML = `
-    <div class="section-box">
-      <h2>My Closet (${data.closet.length})</h2>
-      <div class="studio-grid">
-        <div>
-          <div class="studio-preview" id="studioPreview">
-            <div class="shimmer">Select pieces and click <strong>Visualize</strong></div>
-          </div>
-          <div style="display:flex;gap:8px;margin-top:10px">
-            <select id="studioShoes" style="flex:1;padding:7px;border:1px solid var(--rule);border-radius:2px;background:var(--bg);font-size:13px">
-              <option value="black leather lug-sole derbies">Black lug-sole derbies</option>
-              <option value="dark brown suede clogs (Birkenstock Boston style)">Brown suede clogs</option>
-              <option value="stealth black technical trail sneakers">Black trail sneakers</option>
-            </select>
-            <button class="restyle-btn" id="studioGoBtn" data-action="render-studio">Visualize</button>
-          </div>
-        </div>
-        <div class="closet-grid" id="studioClosetGrid">
-          ${data.closet.map(c => `
-            <div class="closet-card ${STUDIO_IDS.includes(c.id) ? 'picked' : ''}" data-action="toggle-studio-piece" data-closet-id="${esc(c.id)}">
-              <img src="${c.photo}" alt="">
-              <div class="cap"><div class="slot">${esc(c.slot)}</div>${esc(c.name)}</div>
-            </div>`).join('')}
+    <div class="peak-head">
+      <h2>My Closet</h2>
+      <div class="closet-filters" role="group" aria-label="Show in closet">
+        ${[['both', 'Both'], ['owned', 'Your clothes'], ['prospect', 'Prospects']].map(([value, label]) =>
+          `<button class="chip" data-action="closet-filter" data-filter="${value}">${label}</button>`).join('')}
+      </div>
+    </div>
+    <div class="studio-grid">
+      <div class="studio-controls">
+        <div class="studio-preview" id="studioPreview"></div>
+        <div class="restyle-row">
+          <select id="studioShoes" aria-label="Shoes">
+            <option value="black leather lug-sole derbies">Black lug-sole derbies</option>
+            <option value="dark brown suede clogs (Birkenstock Boston style)">Brown suede clogs</option>
+            <option value="stealth black technical trail sneakers">Black trail sneakers</option>
+          </select>
+          <button class="restyle-btn" id="studioGoBtn" data-action="render-studio">Visualize</button>
         </div>
       </div>
+      <div class="closet-grid" id="studioClosetGrid"></div>
     </div>`;
+  renderStudioGrid();
 }
 
-function toggleStudioPiece(cid, el) {
-  if (STUDIO_IDS.includes(cid)) STUDIO_IDS = STUDIO_IDS.filter(x => x !== cid);
-  else STUDIO_IDS.push(cid);
-  el.classList.toggle('picked', STUDIO_IDS.includes(cid));
+function renderStudioGrid() {
+  const data = CLOSET_DATA;
+  const items = [
+    ...data.prospects.map(it => ({kind: 'prospect', key: it.listing_key, photo: it.photo,
+      name: it.title, label: 'Prospect · ' + fmtPrice(it.price), id: it.id})),
+    ...data.closet.map(it => ({kind: 'owned', key: it.id, photo: it.photo, name: it.name, label: 'Owned'})),
+  ];
+  const visible = items.filter(it => closetFilter === 'both' || closetFilter === it.kind);
+  document.querySelectorAll('.closet-filters .chip').forEach(btn => {
+    const active = btn.dataset.filter === closetFilter;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  document.getElementById('studioClosetGrid').innerHTML = visible.map(it => `
+    <article class="closet-card" data-kind="${it.kind}">
+      <button type="button" data-action="toggle-studio-piece" data-key="${esc(it.key)}"
+        aria-pressed="${studioSelection.has(it.key)}">
+        <img src="${esc(it.photo)}" alt="">
+        <span class="slot">${esc(it.label)}</span>
+        <strong>${esc(it.name)}</strong>
+      </button>
+      ${it.kind === 'prospect' ? `<button class="studio-detail" data-action="open-snapshot" data-id="${it.id}" data-key="${esc(it.key)}">View listing</button>` : ''}
+    </article>`).join('') || '<p>No pieces here yet. Add prospects from Explore.</p>';
+  updateStudioSelection();
+}
+
+function studioPieces(kind) {
+  return Array.from(document.querySelectorAll(`#studioClosetGrid [data-kind="${kind}"] [aria-pressed="true"]`), el => el.dataset.key);
+}
+
+function updateStudioSelection() {
+  const owned = studioPieces('owned').length;
+  const prospects = studioPieces('prospect').length;
+  const invalid = prospects > 3 || (prospects && owned > 2);
+  const button = document.getElementById('studioGoBtn');
+  button.disabled = invalid || !(owned + prospects);
+  const text = invalid ? 'Choose up to 3 prospects and 2 owned pieces.'
+    : owned + prospects ? (owned + prospects) + ' selected' : 'Select pieces to try together';
+  document.getElementById('studioPreview').textContent = text;
 }
 
 async function renderStudioOutfit() {
-  if (!STUDIO_IDS.length) return;
   const box = document.getElementById('studioPreview');
   const btn = document.getElementById('studioGoBtn');
   btn.disabled = true;
-  box.innerHTML = '<div class="shimmer"><div class="spinner"></div>Rendering outfit...</div>';
+  box.innerHTML = '<div class="shimmer"><div class="spinner"></div>Rendering outfit…</div>';
+  const loading = box.firstChild;
   const shoes = document.getElementById('studioShoes').value;
   const res = await api('/api/mannequin', {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ item_id: null, closet_ids: STUDIO_IDS, shoes }),
-  });
+    body: JSON.stringify({ closet_ids: studioPieces('owned'), prospect_keys: studioPieces('prospect'), shoes }),
+  }).catch(() => ({error: 'Could not load preview. Try again.'}));
+  if (box.firstChild !== loading) return;
   btn.disabled = false;
   box.innerHTML = res.ok
     ? `<img src="${res.mannequin_url}?t=${Date.now()}" alt="Outfit preview">`
@@ -702,7 +737,7 @@ function renderBlindCard() {
           <div style="font:14px var(--mono);color:var(--muted)">${esc(it.brand || 'Unbranded')} · ${fmtPrice(it.price)} · Size ${esc(it.size || '?')} · ${esc(it.source)}</div>
           <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px">
             <button class="restyle-btn" style="background:var(--buy-ink);border-color:var(--buy-ink);padding:8px 18px" data-action="vote-blind" data-label="1" data-save="0">Like (L)</button>
-            <button class="prospect-btn" style="padding:8px 18px" data-action="vote-blind" data-label="1" data-save="1">Like + Save (S)</button>
+            <button class="prospect-btn" style="padding:8px 18px" data-action="vote-blind" data-label="1" data-save="1">Like + Prospect (S)</button>
             <button class="c-chip" style="padding:8px 18px" data-action="vote-blind" data-label="-1" data-save="0">Pass (P)</button>
             <button class="c-chip" style="padding:8px 14px" data-action="open-snapshot" data-id="${it.id}">Try-On (M)</button>
           </div>
@@ -875,7 +910,16 @@ document.addEventListener('click', e => {
   else if (action === 'filter-prospect-cat') { PROSPECT_CAT = target.dataset.cat || ''; renderProspects(); }
   else if (action === 'sweep-liveness') sweepSavedLiveness(target);
   else if (action === 'render-studio') renderStudioOutfit();
-  else if (action === 'toggle-studio-piece') toggleStudioPiece(target.dataset.closetId || '', target);
+  else if (action === 'closet-filter') {
+    closetFilter = target.dataset.filter;
+    renderStudioGrid();
+  } else if (action === 'toggle-studio-piece') {
+    const key = target.dataset.key;
+    if (studioSelection.has(key)) studioSelection.delete(key);
+    else studioSelection.add(key);
+    target.setAttribute('aria-pressed', String(studioSelection.has(key)));
+    updateStudioSelection();
+  }
   else if (action === 'find-inspo') findByInspo(target.dataset.inspoId || '');
   else if (action === 'unflag-pin') unflagPin(target.dataset.key || '');
   else if (action === 'reload-cohorts') reloadCohorts();

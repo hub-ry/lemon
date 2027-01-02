@@ -73,3 +73,38 @@ def test_seller_draft_is_optional_and_editable(demo_client):
         assert draft.is_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         browser.close()
+
+
+def test_peak_navigation_and_closet_filters(demo_client):
+    with playwright.sync_playwright() as pw:
+        if not Path(pw.chromium.executable_path).exists():
+            pytest.skip('Install Playwright Chromium for UI checks')
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        page.set_default_timeout(4000)
+        page.goto(demo_client.base)
+        assert page.get_by_role('button', name='Peak Outfits').is_visible()
+        page.locator('.pin-more').first.click()
+        page.locator("#itemMenu").get_by_role("button", name="Add to Prospects").click()
+        page.locator('.is-prospected').first.wait_for()
+        page.locator('.nav-btn[data-view="closet"]').click()
+        grid = page.locator('#studioClosetGrid')
+        grid.locator('[data-kind=prospect] [data-action=toggle-studio-piece]').click()
+        grid.locator('[data-kind=owned] [data-action=toggle-studio-piece]').first.click()
+        with page.expect_request('**/api/mannequin') as rendering:
+            page.locator('#studioGoBtn').click()
+        payload = rendering.value.post_data_json
+        assert len(payload['prospect_keys']) == len(payload['closet_ids']) == 1
+        assert grid.locator('[data-kind=owned]').count()
+        page.get_by_role('button', name='Your clothes', exact=True).click()
+        assert not grid.locator('[data-kind=prospect]').count()
+        page.locator('#view-closet').get_by_role('button', name='Prospects', exact=True).click()
+        assert not grid.locator('[data-kind=owned]').count()
+        assert grid.locator('[data-kind=prospect]').count() == 1
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.locator('#view-closet').get_by_role('button', name='Both', exact=True).click()
+        assert grid.locator('[aria-pressed=true]').count() == 2
+        page.get_by_role('button', name='Peak Outfits').click()
+        page.locator('.peak-card').first.wait_for()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        browser.close()
