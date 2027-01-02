@@ -9,7 +9,10 @@ import numpy as np
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / '.cache/discovery'
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+
+from lemon_app.config import IMAGE_DIR, OUT  # noqa: E402
 
 
 def photos(folder):
@@ -51,4 +54,4 @@ def main(folder):
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]) if len(sys.argv)>1 else Path('/Volumes/EXTREME/depop-finder-image-cache'))
+    main(Path(sys.argv[1]) if len(sys.argv)>1 else IMAGE_DIR)

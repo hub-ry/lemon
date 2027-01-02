@@ -10,12 +10,53 @@ import certifi
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / '.cache/discovery'
 
+
+def load_optional_env(key_name, root=ROOT):
+    if key_name in os.environ and os.environ[key_name].strip():
+        return os.environ[key_name].strip()
+    env_p = Path(root) / '.env'
+    if not env_p.is_file():
+        return ''
+    for line in env_p.read_text().splitlines():
+        if line.startswith(f'{key_name}='):
+            return line.split('=', 1)[1].strip().strip('"').strip("'")
+    return ''
+
+
+def local_path(name: str, default: Path) -> Path:
+    return Path(load_optional_env(name) or default).expanduser()
+
+
+def inches(name: str, default: int) -> float:
+    import math
+
+    value = float(load_optional_env(name) or default)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f'{name} must be a positive number of inches')
+    return value
+
+
 STATIC_DIR = Path(__file__).resolve().parent / 'static'
-DB_PATH = Path(os.environ.get('LEMON_DB_PATH', str(ROOT / 'lemon_prospects.sqlite')))
-BIBLE_PATH = Path(os.environ.get('LEMON_BIBLE_PATH', str(ROOT / 'taste_bible.md')))
-STYLE_CONFIG_PATH = Path(os.environ.get('LEMON_STYLE_PATH', str(ROOT / 'personal_style.json')))
-CLOSET_DIR = Path(os.environ.get('LEMON_CLOSET_DIR', '/Volumes/EXTREME/lemon-refs/closet'))
-INSPO_DIR = Path(os.environ.get('LEMON_INSPO_DIR', '/Volumes/EXTREME/lemon-refs/inspo'))
+DB_PATH = local_path('LEMON_DB_PATH', ROOT / 'lemon_prospects.sqlite')
+BIBLE_PATH = local_path('LEMON_BIBLE_PATH', ROOT / 'taste_bible.md')
+STYLE_CONFIG_PATH = local_path('LEMON_STYLE_PATH', ROOT / 'personal_style.json')
+CLOSET_DIR = local_path('LEMON_CLOSET_DIR', ROOT / '.cache/closet')
+INSPO_DIR = local_path('LEMON_INSPO_DIR', ROOT / '.cache/inspo')
+IMAGE_DIR = local_path('LEMON_IMAGE_DIR', ROOT / '.cache/images')
+COHORT_IMAGES = local_path('LEMON_COHORT_IMAGES', OUT / 'cohorts/_images')
+
+WAIST_MIN = inches('LEMON_WAIST_MIN', 33)
+WAIST_MAX = inches('LEMON_WAIST_MAX', 36)
+MIN_INSEAM = inches('LEMON_MIN_INSEAM', 32)
+INSEAM_TARGET = inches('LEMON_INSEAM_TARGET', 33)
+BODY_LENGTH_TARGET = inches('LEMON_BODY_LENGTH_TARGET', 27)
+if WAIST_MIN > WAIST_MAX:
+    raise ValueError('LEMON_WAIST_MIN cannot exceed LEMON_WAIST_MAX')
+EXCLUDED_SIZES = frozenset(
+    tag.strip().upper() for tag in
+    (load_optional_env('LEMON_EXCLUDED_SIZES') or 'XXS,XS,S,M,3XL,4XL').split(',')
+    if tag.strip() and tag.strip().lower() != 'none'
+)
 
 SNAPSHOT_CACHE = OUT / 'snapshots'
 MANNEQUIN_CACHE = OUT / 'mannequins'
@@ -88,18 +129,6 @@ DEFAULT_STYLE_CONFIG = {
 
 def utc_now():
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
-
-
-def load_optional_env(key_name, root=ROOT):
-    if key_name in os.environ and os.environ[key_name].strip():
-        return os.environ[key_name].strip()
-    env_p = Path(root) / '.env'
-    if not env_p.is_file():
-        return ''
-    for line in env_p.read_text().splitlines():
-        if line.startswith(f'{key_name}='):
-            return line.split('=', 1)[1].strip().strip('"').strip("'")
-    return ''
 
 
 def load_style_config(path=STYLE_CONFIG_PATH):

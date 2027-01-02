@@ -2,11 +2,17 @@
 import math
 from dataclasses import dataclass
 
+from lemon_app.config import (
+    BODY_LENGTH_TARGET,
+    EXCLUDED_SIZES,
+    INSEAM_TARGET,
+    MIN_INSEAM,
+    WAIST_MAX,
+    WAIST_MIN,
+)
 from lemon_app.discovery_ops import build_big_brother_quip, normalize_size
 from lemon_app.measurements import (
-    BODY_LENGTH_TARGET,
     CM_PER_INCH,
-    INSEAM_TARGET,
     comparable_cm,
     measured_dimensions,
 )
@@ -41,11 +47,11 @@ def _top_fit(item, conflict):
     values = {key: comparable_cm(groups.get(key)) for key in dimensions}
     if conflict or len(letters) > 1 or any(key in groups and values[key] is None for key in dimensions):
         return _ask('Size details conflict. Confirm the measurements.', list(dimensions.values()), -1)
-    if letters & {'XXS', 'XS', 'S', 'M', '3XL', '4XL'}:
+    if letters & EXCLUDED_SIZES:
         return Advice(-1.5, 'Outside your usual size range.', True)
     missing = [name for key, name in dimensions.items() if not values[key]]
     if values['body_length'] and values['body_length'] < BODY_LENGTH_TARGET * CM_PER_INCH:
-        return _ask('Body length is under 27 inches. Check the cut.', [dimensions['body_length'], *missing], -0.8)
+        return _ask(f'Body length is under {BODY_LENGTH_TARGET:g} inches. Check the cut.', [dimensions['body_length'], *missing], -0.8)
     if missing:
         reason = 'The listing is missing ' + ', '.join(name.split(' (')[0] for name in missing) + '.'
         return _ask(reason, missing, -0.7 if not item.get('size') else 0)
@@ -75,15 +81,15 @@ def fit_advice(item):
     leg = 'inseam (crotch seam to hem)'
     if conflict or len(waist) > 1 or len(inseam) > 1:
         return _ask('Size details conflict. Confirm waist and inseam.', [width, leg], -1)
-    if waist and not 33 <= min(waist) <= 36:
-        return Advice(-1.5, 'Pass - waist outside the 33-36 inch range.', True)
+    if waist and not WAIST_MIN <= min(waist) <= WAIST_MAX:
+        return Advice(-1.5, f'Pass - waist outside the {WAIST_MIN:g}-{WAIST_MAX:g} inch range.', True)
     if not inseam:
-        return _ask('Inseam missing. Target 33 inches or longer.', [leg] if waist else [width, leg], -0.8)
+        return _ask(f'Inseam missing. Target {INSEAM_TARGET:g} inches or longer.', [leg] if waist else [width, leg], -0.8)
     length = min(inseam)
-    if length < 32:
+    if length < MIN_INSEAM:
         return Advice(-1.5, f'Pass - {length:g} inch inseam is too short.', True)
     if length < INSEAM_TARGET:
-        return _ask(f'{length:g} inch inseam is below the 33 inch target.', [leg] if waist else [width, leg], -0.9)
+        return _ask(f'{length:g} inch inseam is below the {INSEAM_TARGET:g} inch target.', [leg] if waist else [width, leg], -0.9)
     if not waist:
         return _ask('Waist measurement missing.', [width], -0.6)
     return Advice()

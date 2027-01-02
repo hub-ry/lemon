@@ -140,7 +140,7 @@ def test_cli_keeps_seller_evidence_separate_from_the_size_tag(tmp_path, monkeypa
     (tmp_path / 'evidence.jsonl').write_text('\n'.join(map(json.dumps, [
         evidence, {**evidence, 'source': 'depop', 'fit_status': 'review'}])))
     monkeypatch.setattr(ic, 'COHORTS_DIR', tmp_path)
-    monkeypatch.setattr(ic, 'EXTREME_COHORT_IMGS', tmp_path / 'imgs')
+    monkeypatch.setattr(ic, 'COHORT_IMAGES', tmp_path / 'imgs')
     x = np.eye(2)
     monkeypatch.setattr(ic, 'load_historical_train', lambda **kw: (x, x, np.hstack([x, x]), np.array([0, 1]), set(), set()))
     monkeypatch.setattr(ic, '_download_one', lambda r, d: (r, 'test.jpg', 'digest', None))

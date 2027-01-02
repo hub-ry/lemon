@@ -3,6 +3,7 @@ import re
 
 from sklearn.linear_model import LogisticRegression
 
+from lemon_app.config import EXCLUDED_SIZES, MIN_INSEAM, WAIST_MAX, WAIST_MIN
 from lemon_app.discovery_ops import effective_max_price, infer_category, normalize_size
 
 # Deterministic Stage-0 hard blocks (zero VLM calls wasted on obvious misses)
@@ -12,7 +13,7 @@ JUNK_BRANDS = {
     'van heusen', 'fashion nova', 'boohoo', 'primark', 'forever 21',
 }
 WOMENS_RE = re.compile(r"\b(women'?s?|womens|ladies|female|girls)\b", re.I)
-BAD_TOP_SIZE_RE = re.compile(r"^(xxs|xs|s|small|m|med|medium|3xl|4xl|xxxl|xxxxl)$", re.I)
+SIZE_ALIASES = {'SMALL': 'S', 'MED': 'M', 'MEDIUM': 'M', 'XXXL': '3XL', 'XXXXL': '4XL'}
 TITLE_SMALL_RE = re.compile(r"\b(mens?\s+)?(xxs|xs|size\s+s|size\s+m|mens?\s+s|mens?\s+m)\b", re.I)
 
 SYSTEM_PROMPT = """You are a brutally honest secondhand clothing critic who knows garments deeply.
@@ -54,19 +55,21 @@ def deterministic_reject_reason(item, max_price=None):
         return 'womens'
 
     norm = normalize_size(size, title)
-    if norm['letter'] in ('XXS', 'XS', 'S', 'M', '3XL', '4XL'):
+    if norm['letter'] in EXCLUDED_SIZES:
         return 'wrong_size'
-    norm_size = re.sub(r'\s+', '', size).split('/')[0]
-    if norm_size and BAD_TOP_SIZE_RE.match(norm_size):
+    norm_size = re.sub(r'\s+', '', size).split('/')[0].upper()
+    if SIZE_ALIASES.get(norm_size, norm_size) in EXCLUDED_SIZES:
         return 'wrong_size'
-    if not norm_size and not norm['letter'] and TITLE_SMALL_RE.search(title):
+    if not norm_size and not norm['letter'] and any(
+        match[2].split()[-1].upper() in EXCLUDED_SIZES for match in TITLE_SMALL_RE.finditer(title)
+    ):
         return 'wrong_size'
 
     w = norm['waist']
     inseam = norm['inseam']
-    if w is not None and (w < 33 or w > 36):
+    if w is not None and (w < WAIST_MIN or w > WAIST_MAX):
         return 'wrong_waist'
-    if inseam is not None and inseam < 32:
+    if inseam is not None and inseam < MIN_INSEAM:
         return 'short_inseam'
 
     return None

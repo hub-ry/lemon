@@ -26,13 +26,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from lemon_app import cohort_metrics  # noqa: E402
-from lemon_app.config import OUT  # noqa: E402
+from lemon_app.config import COHORT_IMAGES, OUT  # noqa: E402
 from lemon_app.discovery_ops import effective_max_price, infer_category, normalize_size  # noqa: E402
 from lemon_app.filters import deterministic_reject_reason, fit  # noqa: E402
 from lemon_app.vision_weights import MODA_REPO
 
 COHORTS_DIR = OUT / 'cohorts'
-EXTREME_COHORT_IMGS = Path('/Volumes/EXTREME/depop-finder-image-cache/cohorts')
 SSL_CTX = ssl.create_default_context(cafile=certifi.where())
 USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 
@@ -340,8 +339,7 @@ def ingest_cohort(input_path: Path, cohort_id: str, max_workers: int = 12, strip
                 rec[field] = details[field]
         unique.append(rec)
 
-    img_base = EXTREME_COHORT_IMGS if EXTREME_COHORT_IMGS.parent.exists() else (COHORTS_DIR / '_images')
-    img_dir = img_base / cohort_id
+    img_dir = COHORT_IMAGES / cohort_id
     img_dir.mkdir(parents=True, exist_ok=True)
 
     rows = []
