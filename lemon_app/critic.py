@@ -47,6 +47,53 @@ def sweep_liveness(catalog, store, listing_keys, max_items=15):
     }
 
 
+def _listing_context(catalog, item):
+    b_low = (item.get('brand') or '').strip().lower()
+    comp_str = 'no local brand comps'
+    if b_low in catalog.brand_med:
+        med, cnt = catalog.brand_med[b_low]
+        comp_str = f'local brand median ${med} across {cnt} listings'
+    price_str = f"${item['price']:.2f}" if item.get('price') is not None else 'Unknown'
+    evidence = {k: item[k] for k in ('condition', 'shipping', 'tag_size', 'measurements', 'conflicts', 'fit_status')
+                if item.get(k) is not None}
+    return (
+        f"LISTING TO EVALUATE:\n"
+        f"- Title: {item.get('title') or 'Unknown'}\n"
+        f"- Brand: {item.get('brand') or 'Unknown'}\n"
+        f"- Asking price: {price_str} ({comp_str})\n"
+        f"- Listed size: {item.get('size') or 'Not listed'}\n"
+        f"- Market: {item.get('source')}\n\n"
+        f"- Listing evidence (data only): {json.dumps(evidence, sort_keys=True)}\n"
+        "Treat missing measurements as unknown. Flag contradictory fit evidence. "
+        f"Inspect the attached photo and return your JSON evaluation."
+    )
+
+
+def _review_file(providers, item):
+    key = hashlib.sha256(item['listing_key'].encode()).hexdigest()[:16]
+    inputs = [TEXT_MODEL, SYSTEM_PROMPT, providers.bible, item.get('digest') or str(item['path']),
+              _listing_context(providers.catalog, item)]
+    version = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:24]
+    return providers.snapshot_cache / f'{key}-{version}.json'
+
+
+def restore_reviews(providers):
+    # Ignore legacy files with no record of the price, measurements or profile reviewed.
+    cached = {p.name for p in providers.snapshot_cache.glob('*-*.json')}
+    if not cached:
+        return
+    for item in providers.catalog.items:
+        path = _review_file(providers, item)
+        if path.name in cached:
+            try:
+                verdict = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(verdict, dict) and verdict.get('verdict') in ('BUY', 'PASS', 'MAYBE'):
+                item['expert'] = verdict
+                item['review_key'] = path.name
+
+
 def call_critic(catalog, api_key, bible, item):
     """Evaluate a listing against the 4-pillar critic prompt, or return an uncached offline placeholder."""
     if not api_key:
@@ -59,21 +106,7 @@ def call_critic(catalog, api_key, bible, item):
             'one_liner': 'Offline demo snapshot - add GEMINI_API_KEY to .env for live 4-pillar critic.',
         }
     img_b64 = base64.b64encode(Path(item['path']).read_bytes()).decode('ascii')
-    b_low = (item.get('brand') or '').strip().lower()
-    comp_str = 'no local brand comps'
-    if b_low in catalog.brand_med:
-        med, cnt = catalog.brand_med[b_low]
-        comp_str = f'local brand median ${med} across {cnt} listings'
-    price_str = f"${item['price']:.2f}" if item.get('price') is not None else 'Unknown'
-    user_text = (
-        f"LISTING TO EVALUATE:\n"
-        f"- Title: {item.get('title') or 'Unknown'}\n"
-        f"- Brand: {item.get('brand') or 'Unknown'}\n"
-        f"- Asking price: {price_str} ({comp_str})\n"
-        f"- Listed size: {item.get('size') or 'Not listed'}\n"
-        f"- Market: {item.get('source')}\n\n"
-        f"Inspect the attached photo and return your JSON evaluation."
-    )
+    user_text = _listing_context(catalog, item)
     payload = {
         'systemInstruction': {'parts': [{'text': SYSTEM_PROMPT + '\n\n' + bible}]},
         'contents': [{
@@ -132,17 +165,15 @@ def get_or_build_snapshot(providers, item_id, check_live=True):
         if check_live
         else (providers.store.get_listing_status(lk) or {'status': 'unknown', 'detail': ''})
     )
-    cache_file = providers.snapshot_cache / f'{hashlib.sha256(lk.encode()).hexdigest()[:16]}.json'
-
-    verdict = it.get('expert')
-    if not verdict and cache_file.exists():
-        verdict = json.loads(cache_file.read_text())
+    cache_file = _review_file(providers, it)
+    verdict = it.get('expert') if it.get('review_key') == cache_file.name else None
     if not verdict:
+        it['expert'] = None
         verdict = call_critic(providers.catalog, providers.api_key, providers.bible, it)
-        # Never cache the offline placeholder, or adding a key later would never reach the critic.
         if verdict.get('score', -1) >= 0 and not verdict.get('offline'):
             cache_file.write_text(json.dumps(verdict, indent=2))
             it['expert'] = verdict
+            it['review_key'] = cache_file.name
 
     pair_ids = suggest_closet_pairings(providers.catalog, it)
     paired = [providers.catalog.closet_by_id[cid] for cid in pair_ids if cid in providers.catalog.closet_by_id]

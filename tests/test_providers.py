@@ -184,3 +184,19 @@ def test_peak_outfit_keeps_shirt_palette_separate(demo_client, upstream, tmp_pat
     demo_client.post('/api/peak_outfits', {'item_ids': [0, 4, 1], 'max_outfits': 1, 'render': True})
     prompt = upstream.calls[-1][2]['contents'][0]['parts'][-1]['text']
     assert any('Image 2 (SHIRT / TOP ONLY)' in line and '#485460' in line for line in prompt.splitlines())
+
+
+def test_critic_ranking_survives_reload_but_expires_on_price_change(demo_client, upstream):
+    demo_client.app.providers.api_key = 'test-key'
+    verdict = dict(verdict='PASS', score=20, one_liner='Cuffs need repair')
+    upstream.handlers[GEMINI] = lambda url, body: gemini_body({'text': json.dumps(verdict)})
+    url = '/api/feed?category=pants'
+    assert demo_client.get(url)['items'][0]['listing_key'] == 'demo:2'
+    demo_client.post('/api/snapshot/1', {'check_live': False})
+    demo_client.post('/api/cohort/reload', {})
+    assert demo_client.get(url)['items'][0]['listing_key'] != 'demo:2'
+    assert upstream.count(GEMINI) == 1
+    demo_client.app.catalog.by_id[1]['price'] = 37
+    demo_client.post('/api/snapshot/1', {'check_live': False})
+    assert upstream.count(GEMINI) == 2
+    assert '$37.00' in upstream.calls[-1][2]['contents'][0]['parts'][1]['text']

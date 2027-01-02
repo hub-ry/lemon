@@ -163,14 +163,6 @@ class CatalogIndex:
             self.embedding_mode = 'raw'
             archive_vecs = combo
 
-        expert_map = {}
-        for fname in ('expert_40_v2.json', 'expert_40.json'):
-            p = cache_dir / fname
-            if p.exists():
-                for k, v in json.loads(p.read_text()).items():
-                    if k not in expert_map and v.get('score', -1) >= 0:
-                        expert_map[k] = v
-
         auth_path = cache_dir / 'photo_authenticity.json'
         self.auth_map = json.loads(auth_path.read_text()) if auth_path.exists() else {}
 
@@ -206,13 +198,13 @@ class CatalogIndex:
                 'category': cat,
                 'deal': compute_deal_signal(price, r.get('brand'), self.brand_med),
                 'url': m.get('url', ''),
-                'path': r['path'],
+                'path': r['path'], 'digest': r.get('digest'),
                 'photo': f'/photo/item/{i}',
                 'taste_score': round(float(base_scores[i]), 4),
                 'past_vote': int(y[i]),
                 'in_size_ok': reject_no_price is None,
                 'reject_reason': reject_no_price,
-                'expert': expert_map.get(lk),
+                'expert': None,
                 'auth': self.auth_map.get(lk),
                 'photo_quality': float(self.photo_quality.get(lk, 0.78)),
             }
@@ -257,7 +249,7 @@ class CatalogIndex:
                     'category': cat,
                     'deal': compute_deal_signal(c_price, cr.get('brand'), self.brand_med),
                     'url': cr.get('url') or '',
-                    'path': cr['path'],
+                    'path': cr['path'], 'digest': cr.get('digest'),
                     'photo': f'/photo/item/{idx}',
                     'taste_score': round(float(cr.get('frozen_combo', 0.0)), 4),
                     'frozen_siglip': float(cr.get('frozen_siglip', 0.0)),
@@ -266,7 +258,7 @@ class CatalogIndex:
                     'past_vote': None,
                     'in_size_ok': bool(cr.get('in_size_ok', True)),
                     'reject_reason': cr.get('reject_reason'),
-                    'expert': expert_map.get(lk),
+                    'expert': None,
                     'auth': self.auth_map.get(lk),
                     'photo_quality': float(self.photo_quality.get(lk, 0.78)),
                 }

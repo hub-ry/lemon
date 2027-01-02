@@ -23,6 +23,7 @@ from lemon_app.config import (  # noqa: E402
     load_optional_env,
     load_style_config,
 )
+from lemon_app.critic import restore_reviews  # noqa: E402
 from lemon_app.providers import VisionProviders  # noqa: E402
 from lemon_app.ranking import FeedEngine  # noqa: E402
 from lemon_app.storage import ProspectStore  # noqa: E402
@@ -51,9 +52,12 @@ class LemonApp:
             **cache_dirs,
         )
 
+        restore_reviews(self.providers)
+
     def reload_catalog(self):
         with self.lock:
             self.catalog.reload()
+            restore_reviews(self.providers)
         return {'ok': True, 'total_items': len(self.catalog.items), 'cohorts': self.catalog.cohorts}
 
 
