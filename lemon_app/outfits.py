@@ -3,6 +3,9 @@ import concurrent.futures
 import json
 import urllib.request
 
+from lemon_app.big_brother import fit_advice, within_budget
+from lemon_app.discovery_ops import effective_max_price
+from lemon_app.ranking import FeedEngine
 from lemon_app.config import SSL_CTX, TEXT_MODEL
 from lemon_app.mannequin import generate_multi_item_mannequin
 
@@ -82,16 +85,26 @@ def plan_peak_outfits_fallback(catalog, pool_items, max_outfits=3):
 def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, backend='nb_pro'):
     """Compose the best full-body outfits from current Explore items + closet and render on mannequin."""
     catalog = providers.catalog
-    pool = [catalog.by_id[it['id']] for it in pool_items if it['id'] in catalog.by_id][:24]
+    hidden = providers.store.get_dismissed_set() | providers.store.get_sold_keys()
+    pool = []
+    for card in pool_items:
+        item = catalog.by_id.get(card['id'])
+        if not item or item['listing_key'] in hidden or item.get('is_training_item'):
+            continue
+        if (item.get('auth') or {}).get('label') in ('AI_GENERATED', 'STOCK_DROPSHIP'):
+            continue
+        if fit_advice(item).misfit or not within_budget(item, effective_max_price(item['category'])):
+            continue
+        pool.append(item)
+        if len(pool) == 24:
+            break
     if not pool:
         return {'ok': False, 'error': 'No items available to style', 'outfits': []}
 
-    # Include top in-size catalog pants so all-catalog (0 closet piece) outfits can pair bottoms cleanly.
     pool_ids = {it['id'] for it in pool}
-    extra_pants = sorted(
-        (it for it in catalog.items if it['category'] == 'pants' and it['in_size_ok'] and it['id'] not in pool_ids),
-        key=lambda x: -x['taste_score'],
-    )[:5]
+    feed = FeedEngine(catalog, providers.store, providers.style_cfg)
+    pants = feed.query_feed(category='pants', limit=len(pool_ids) + 5)['items']
+    extra_pants = [catalog.by_id[it['id']] for it in pants if it['id'] not in pool_ids][:5]
     candidates = pool + extra_pants
     cand_by_id = {it['id']: it for it in candidates}
 

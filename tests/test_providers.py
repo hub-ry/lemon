@@ -200,3 +200,13 @@ def test_critic_ranking_survives_reload_but_expires_on_price_change(demo_client,
     demo_client.post('/api/snapshot/1', {'check_live': False})
     assert upstream.count(GEMINI) == 2
     assert '$37.00' in upstream.calls[-1][2]['contents'][0]['parts'][1]['text']
+
+
+def test_peak_outfits_cannot_add_a_measured_misfit_or_dismissed_pants(demo_client):
+    demo_client.app.catalog.by_key['demo:2']['measurements'] = [
+        dict(dimension='inseam', value=29, unit='in', source='description')]
+    demo_client.post('/api/dismiss', {'listing_key': 'demo:6'})
+    res = demo_client.post('/api/peak_outfits', {'item_ids': [0, 2], 'render': False})
+    chosen = {it['listing_key'] for outfit in res['outfits'] for it in outfit['items']}
+    assert not chosen.intersection({'demo:2', 'demo:6'})
+    assert 'demo:8' in chosen
