@@ -42,50 +42,49 @@ def plan_peak_outfits_fallback(catalog, pool_items, max_outfits=3):
     by_cat = {}
     for it in pool_items:
         by_cat.setdefault(it['category'], []).append(it)
-    outers = by_cat.get('outerwear', []) + by_cat.get('knits', [])
-    tops = by_cat.get('tops', []) + by_cat.get('knits', [])
+    leads = by_cat.get('outerwear', []) + by_cat.get('knits', []) + by_cat.get('tops', [])
     pants = by_cat.get('pants', [])
-    accs = by_cat.get('accessories', [])
-    closet_bottoms = [c['id'] for c in catalog.closet if c.get('slot') == 'bottom']
-
+    bottoms = [c for c in catalog.closet if c.get('slot') == 'bottom']
+    shoes = ['black leather lug-sole derbies', 'dark brown suede clogs', 'black trail sneakers']
     plans = []
-    if outers:
-        lids = [outers[0]['id']] + ([accs[0]['id']] if accs else [])
-        cids = closet_bottoms[:1]
+    for index, lead in enumerate(leads[:max_outfits]):
+        lids, cids = [lead['id']], []
+        if bottoms and (index % 2 == 0 or not pants):
+            bottom = bottoms[(index // 2) % len(bottoms)]
+            cids.append(bottom['id'])
+            name = bottom['name']
+        elif pants:
+            bottom = pants[(index // 2) % len(pants)]
+            lids.append(bottom['id'])
+            name = bottom['title']
+        else:
+            break
         plans.append({
-            'title': f"{outers[0]['brand'] or 'Standout'} + Closet",
-            'note': 'Pairs a top standout outer layer with owned relaxed bottoms.',
-            'listing_ids': lids,
-            'closet_ids': cids,
-            'shoes': 'black leather lug-sole derbies',
+            'title': lead['title'], 'note': f"With {name}",
+            'listing_ids': lids, 'closet_ids': cids, 'shoes': shoes[index % len(shoes)],
         })
-    if len(outers) >= 2 and pants:
-        plans.append({
-            'title': 'All-Catalog Silhouette',
-            'note': '100% catalog combination - zero closet pieces needed.',
-            'listing_ids': [outers[1]['id'], pants[0]['id']],
-            'closet_ids': [],
-            'shoes': 'dark brown suede clogs (Birkenstock Boston style)',
-        })
-    if tops:
-        cids = closet_bottoms[-1:] if closet_bottoms else []
-        lids = [tops[0]['id']]
-        if len(outers) >= 3 and outers[2]['id'] not in lids:
-            lids.insert(0, outers[2]['id'])
-        plans.append({
-            'title': 'Layered Texture Fit',
-            'note': 'Balanced tonal layering across top standout picks.',
-            'listing_ids': lids[:2],
-            'closet_ids': cids,
-            'shoes': 'stealth black technical trail sneakers',
-        })
-    return plans[:max_outfits]
+    return plans
+
+
+def _lead_key(plan, catalog):
+    for category, slot in [('outerwear', 'outer'), ('knits', 'mid'), ('tops', 'top')]:
+        for lid in plan['listing_ids']:
+            item = catalog.by_id[lid]
+            if item['category'] == category:
+                return item['listing_key']
+        for cid in plan['closet_ids']:
+            if catalog.closet_by_id[cid].get('slot') == slot:
+                return f'owned:{cid}'
+    return None
 
 
 def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, backend='nb_pro'):
     """Compose the best full-body outfits from current Explore items + closet and render on mannequin."""
     catalog = providers.catalog
     hidden = providers.store.get_dismissed_set() | providers.store.get_sold_keys()
+    # Prefer unused layers from the whole page before repeating the oldest ones.
+    history = providers.peak_history
+    recency = {key: index for index, key in enumerate(history)}
     pool = []
     for card in pool_items:
         item = catalog.by_id.get(card['id'])
@@ -96,8 +95,8 @@ def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, bac
         if fit_advice(item).misfit or not within_budget(item, effective_max_price(item['category'])):
             continue
         pool.append(item)
-        if len(pool) == 24:
-            break
+    pool.sort(key=lambda it: recency.get(it['listing_key'], -1))
+    pool = pool[:24]
     if not pool:
         return {'ok': False, 'error': 'No items available to style', 'outfits': []}
 
@@ -116,7 +115,7 @@ def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, bac
         ]
         closet_lines = [
             f"- closet_id={c['id']} | slot={c.get('slot', '')} | {c['name']} ({c.get('desc', '')[:60]})"
-            for c in catalog.closet
+            for c in catalog.closet if f"owned:{c['id']}" not in recency
         ]
         prompt = (
             f"You are styling {max_outfits} PEAK full-body outfits from the active catalog candidates and user's closet below.\n"
@@ -124,7 +123,8 @@ def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, bac
             "1. Every outfit MUST be a complete wearable look (upper body + bottoms, optionally scarf/beanie).\n"
             "2. At least ONE outfit should combine catalog pieces with owned closet pieces, and at least ONE outfit should be an ALL-CATALOG dream outfit (closet_ids: []) using 0 closet pieces.\n"
             "3. Never stack two outerwear jackets or put a pullover over a heavyweight hoodie. Keep proportions cohesive.\n"
-            "4. Use ONLY exact integer `listing_ids` and exact string `closet_ids` from the lists below.\n\n"
+            "4. Use a different outermost layer in every look. Prefer earlier candidates.\n"
+            "5. Use ONLY exact integer `listing_ids` and exact string `closet_ids` from the lists below.\n\n"
             "CATALOG CANDIDATES:\n" + '\n'.join(cat_lines) + "\n\n"
             "OWNED CLOSET:\n" + ('\n'.join(closet_lines) if closet_lines else '(none)')
         )
@@ -196,8 +196,18 @@ def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, bac
         except Exception:
             plans = None
 
-    if not plans:
-        plans = plan_peak_outfits_fallback(catalog, candidates, max_outfits=max_outfits)
+    # A planner can repeat a jacket even when asked for varied looks.
+    fallback = plan_peak_outfits_fallback(catalog, candidates, max_outfits=len(candidates))
+    choices = {}
+    for plan in (plans or []) + fallback:
+        key = _lead_key(plan, catalog)
+        if key:
+            choices.setdefault(key, plan)
+    keys = sorted(choices, key=lambda key: recency.get(key, -1))[:max_outfits]
+    if not keys:
+        return {'ok': False, 'error': 'Try including tops or jackets in Explore.', 'outfits': []}
+    plans = [choices[key] for key in keys]
+    providers.peak_history = [key for key in history if key not in keys] + keys
 
     def build_card(p):
         items_meta = []

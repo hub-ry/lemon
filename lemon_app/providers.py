@@ -19,6 +19,7 @@ class VisionProviders:
         snapshot_cache=SNAPSHOT_CACHE, mannequin_cache=MANNEQUIN_CACHE,
     ):
         self.catalog = catalog
+        self.peak_history = []
         self.store = store
         self.style_cfg = style_cfg
         self.api_key = api_key

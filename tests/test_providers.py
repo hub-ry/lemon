@@ -210,3 +210,19 @@ def test_peak_outfits_cannot_add_a_measured_misfit_or_dismissed_pants(demo_clien
     chosen = {it['listing_key'] for outfit in res['outfits'] for it in outfit['items']}
     assert not chosen.intersection({'demo:2', 'demo:6'})
     assert 'demo:8' in chosen
+
+
+def test_peak_rotates_outerwear_and_reuses_only_after_exhaustion(demo_client):
+    def pick():
+        response = demo_client.post('/api/peak_outfits', {'item_ids': [0, 3], 'max_outfits': 1, 'render': False})
+        return response['outfits'][0]['items'][0]['id']
+
+    assert [pick(), pick(), pick()] == [0, 3, 0]
+
+
+def test_peak_replaces_repeated_jacket_in_model_output(demo_client, upstream):
+    demo_client.app.providers.api_key = 'test-key'
+    plan = {'outfits': [{'listing_ids': [0, 1]}] * 2}
+    upstream.handlers[GEMINI] = lambda url, body: gemini_body({'text': json.dumps(plan)})
+    response = demo_client.post('/api/peak_outfits', {'item_ids': [0, 3], 'max_outfits': 2, 'render': False})
+    assert [o['items'][0]['id'] for o in response['outfits']] == [0, 3]
