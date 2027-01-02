@@ -1,6 +1,7 @@
 """Ingest fresh scraped listings JSONL/JSON into a frozen, leak-free evaluation cohort."""
 import argparse
 import concurrent.futures
+import errno
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import urllib.request
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import certifi
 import numpy as np
@@ -250,14 +252,26 @@ def load_historical_train(strip_bg=True, cache_dir=OUT):
     return siglip_hist, moda_hist, combo_hist, y_hist, seen_keys, seen_digests
 
 
-def atomic_write_cohort(out_dir: Path, rows, siglip_raw, moda_raw, manifest: dict):
-    """Write cohort.npz then manifest.json via temp-file + fsync + os.replace so crashes leave no half-written cohort."""
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    npz_tmp = out_dir / '.cohort.npz.tmp'
-    man_tmp = out_dir / '.manifest.json.tmp'
-    try:
-        with open(npz_tmp, 'wb') as f:
+class CohortExistsError(FileExistsError):
+    def __init__(self, path: Path):
+        super().__init__(f'Cohort {path.name!r} already exists. Choose a new --cohort ID or explicitly pass --force.')
+
+
+def _check_target(path: Path, force: bool) -> None:
+    if path.is_symlink():
+        raise ValueError('Invalid cohort directory: symbolic link')
+    if path.exists() and not force:
+        raise CohortExistsError(path)
+
+
+def atomic_write_cohort(out_dir: Path, rows: list[dict], siglip_raw, moda_raw, manifest: dict, *, force: bool = False) -> None:
+    """Publish scores and metadata together. A populated directory cannot be replaced by rename."""
+    _check_target(out_dir, force)
+    staging = out_dir.parent / '.staging'
+    staging.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=staging) as tmp:
+        pending = Path(tmp)
+        with (pending / 'cohort.npz').open('wb') as f:
             np.savez_compressed(
                 f,
                 rows=json.dumps(rows),
@@ -267,21 +281,27 @@ def atomic_write_cohort(out_dir: Path, rows, siglip_raw, moda_raw, manifest: dic
             )
             f.flush()
             os.fsync(f.fileno())
-        os.replace(npz_tmp, out_dir / 'cohort.npz')
+        with (pending / 'manifest.json').open('w', encoding='utf-8') as stream:
+            json.dump(manifest, stream, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if force and out_dir.is_dir():
+            # Replace only the two generated files. Keep votes and unrelated files.
+            for name in ('manifest.json', 'cohort.npz'):
+                (pending / name).replace(out_dir / name)
+            return
+        try:
+            pending.rename(out_dir)
+        except OSError as exc:
+            if exc.errno in (errno.EEXIST, errno.ENOTEMPTY):
+                raise CohortExistsError(out_dir) from exc
+            raise
 
-        with open(man_tmp, 'w', encoding='utf-8') as f:
-            f.write(json.dumps(manifest, indent=2))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(man_tmp, out_dir / 'manifest.json')
-    except BaseException:
-        for p in (npz_tmp, man_tmp):
-            if p.exists():
-                p.unlink(missing_ok=True)
-        raise
 
-
-def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=True):
+def ingest_cohort(input_path: Path, cohort_id: str, max_workers: int = 12, strip_bg: bool = True, *, force: bool = False) -> dict:
+    if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', cohort_id):
+        raise ValueError('Invalid cohort ID. Start with a letter or digit and use letters, digits, _, . or -.')
+    _check_target(COHORTS_DIR / cohort_id, force)
     raw_records = load_raw_records(input_path)
     evidence = {}
     sidecar = input_path.with_name('evidence.jsonl')
@@ -397,7 +417,7 @@ def ingest_cohort(input_path: Path, cohort_id: str, max_workers=12, strip_bg=Tru
         'by_category': dict(Counter(r['category'] or 'unspecified' for r in rows)),
         'skipped': dict(skipped),
     }
-    atomic_write_cohort(out_dir, rows, siglip_raw, moda_raw, manifest)
+    atomic_write_cohort(out_dir, rows, siglip_raw, moda_raw, manifest, force=force)
     print(json.dumps(manifest, indent=2))
     return manifest
 
@@ -411,13 +431,17 @@ def main():
     ap.add_argument('input', nargs='?', help='Path to Grokbot JSONL/JSON dump')
     ap.add_argument('--cohort', default='dec29', help='Cohort name (default: dec29)')
     ap.add_argument('--eval', action='store_true', help='Print evaluation metrics for an existing cohort')
+    ap.add_argument('--force', action='store_true', help='Replace an existing cohort. Saved votes are retained.')
     ap.add_argument('--workers', type=int, default=12)
     ap.add_argument('--no-strip-bg', action='store_true', help='Use raw listing photos instead of background-stripped embeddings')
     args = ap.parse_args()
     if args.eval:
         print(json.dumps(evaluate_cohort(args.cohort), indent=2))
     elif args.input:
-        ingest_cohort(Path(args.input), args.cohort, max_workers=args.workers, strip_bg=not args.no_strip_bg)
+        try:
+            ingest_cohort(Path(args.input), args.cohort, max_workers=args.workers, strip_bg=not args.no_strip_bg, force=args.force)
+        except (CohortExistsError, ValueError) as exc:
+            ap.error(str(exc))
     else:
         ap.error('Provide input JSONL path or --eval')
 
