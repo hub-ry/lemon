@@ -251,6 +251,17 @@ def make_handler(app: LemonApp):
                 app.store.log_session(body.get('preface', ''), body.get('category', ''), body.get('max_price'))
                 return self._json({'ok': True})
             if path == '/api/mannequin':
+                keys = body.get('prospect_keys') or []
+                if keys:
+                    owned = body.get('closet_ids') or []
+                    saved = app.store.get_prospects_map()
+                    if (len(keys) > 3 or len(owned) > 2 or
+                            any(key not in saved or key not in app.catalog.by_key for key in keys)):
+                        return self._json({'ok': False, 'error': 'Check your selection. Choose up to 3 prospects and 2 owned pieces.'})
+                    return self._json(app.providers.generate_multi_item_mannequin(
+                        [app.catalog.by_key[key]['id'] for key in keys], closet_ids=owned,
+                        shoe_style=body.get('shoes') or 'black leather lug-sole derbies', backend=body.get('backend') or 'bfl_4b',
+                    ))
                 return self._json(app.providers.generate_mannequin(
                     item_id=body.get('item_id'),
                     closet_ids=body.get('closet_ids') or [],

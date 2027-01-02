@@ -226,3 +226,15 @@ def test_peak_replaces_repeated_jacket_in_model_output(demo_client, upstream):
     upstream.handlers[GEMINI] = lambda url, body: gemini_body({'text': json.dumps(plan)})
     response = demo_client.post('/api/peak_outfits', {'item_ids': [0, 3], 'max_outfits': 2, 'render': False})
     assert [o['items'][0]['id'] for o in response['outfits']] == [0, 3]
+
+
+def test_closet_renders_prospects_with_owned_pieces(demo_client, monkeypatch):
+    def render(ids, closet_ids, **kwargs):
+        return {'ok': True, 'ids': ids, 'closet_ids': closet_ids}
+
+    monkeypatch.setattr(demo_client.app.providers, 'generate_multi_item_mannequin', render)
+    demo_client.post('/api/prospect', {'listing_key': 'demo:1'})
+    data = {'prospect_keys': ['demo:1'], 'closet_ids': ['tech_black_pants']}
+    assert demo_client.post('/api/mannequin', data) == {'ok': True, 'ids': [0], 'closet_ids': ['tech_black_pants']}
+    demo_client.post('/api/unprospect', {'listing_key': 'demo:1'})
+    assert not demo_client.post('/api/mannequin', data)['ok']
