@@ -245,5 +245,4 @@ def generate_peak_outfits(providers, pool_items, max_outfits=3, render=True, bac
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(plans))) as pool_exec:
         outfits = list(pool_exec.map(build_card, plans))
-    providers.store.save_peak_run(keys, outfits)
-    return {'ok': True, 'outfits': outfits}
+    return {'ok': True, 'outfits': providers.store.save_peak_run(keys, outfits)}

@@ -270,6 +270,8 @@ def make_handler(app: LemonApp):
                     shoe_style=body.get('shoes') or 'black leather lug-sole derbies',
                     backend=body.get('backend') or '',
                 ))
+            if path == '/api/peak_outfits/delete':
+                return self._json({'ok': app.store.delete_peak(body.get('peak_id'))})
             if path == '/api/peak_outfits':
                 item_ids = body.get('item_ids') or []
                 if item_ids:

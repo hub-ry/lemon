@@ -122,10 +122,41 @@ class ProspectStore:
                     if re.fullmatch(r'[0-9a-f]{18}\.png', p.name) and p.is_file()
                 ))
 
+    @staticmethod
+    def _peak_cards(run_id, outfits):
+        return [dict(outfit, peak_id=f'{run_id}:{slot}') for slot, outfit in enumerate(outfits) if outfit]
+
     def save_peak_run(self, keys, outfits):
         with self._connect() as db:
-            db.execute('INSERT INTO peak_runs(created_at, lead_keys, outfits) VALUES (?, ?, ?)',
-                       (utc_now(), json.dumps(keys), json.dumps(outfits)))
+            cursor = db.execute('INSERT INTO peak_runs(created_at, lead_keys, outfits) VALUES (?, ?, ?)',
+                                (utc_now(), json.dumps(keys), json.dumps(outfits)))
+            return self._peak_cards(cursor.lastrowid, outfits)
+
+    def delete_peak(self, peak_id):
+        if not isinstance(peak_id, str):
+            return False
+        with self._connect() as db:
+            earlier = re.fullmatch(r'/photo/mannequin/([0-9a-f]{18}\.png)', peak_id)
+            if earlier:
+                return db.execute('DELETE FROM earlier_renders WHERE filename = ?', (earlier[1],)).rowcount == 1
+            match = re.fullmatch(r'([1-9][0-9]{0,17}):([0-9]{1,6})', peak_id)
+            if not match:
+                return False
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT outfits FROM peak_runs WHERE id = ?', (match[1],)).fetchone()
+            if not row:
+                return False
+            outfits = json.loads(row[0])
+            slot = int(match[2])
+            if slot >= len(outfits) or not outfits[slot]:
+                return False
+            # Leave a gap so another tab's selection still references the same look.
+            url = outfits[slot].get('mannequin_url')
+            if url:
+                db.execute('DELETE FROM earlier_renders WHERE filename = ?', (Path(url).name,))
+            outfits[slot] = None
+            db.execute('UPDATE peak_runs SET outfits = ? WHERE id = ?', (json.dumps(outfits), match[1]))
+            return True
 
     def peak_leads(self):
         with self._connect() as db:
@@ -134,8 +165,8 @@ class ProspectStore:
 
     def peak_gallery(self):
         with self._connect() as db:
-            rows = db.execute('SELECT outfits FROM peak_runs ORDER BY id DESC')
-            outfits = [outfit for row in rows for outfit in json.loads(row[0])]
+            rows = db.execute('SELECT id, outfits FROM peak_runs ORDER BY id DESC')
+            outfits = [card for run_id, raw in rows for card in self._peak_cards(run_id, json.loads(raw))]
             earlier = [row[0] for row in db.execute('SELECT filename FROM earlier_renders ORDER BY modified DESC')]
         return outfits, earlier
 

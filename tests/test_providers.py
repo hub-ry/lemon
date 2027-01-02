@@ -269,3 +269,21 @@ def test_prior_renders_stay_separate_from_new_try_ons(tmp_path):
         app = LemonApp(demo=True, db_path=tmp_path / 'db.sqlite', demo_dir=folder.parent)
         assert app.providers.peak_gallery()['earlier_renders'] == ['/photo/mannequin/abcdef123456789000.png']
         (folder / 'abcdef123456789001.png').write_bytes(b'new')
+
+
+def test_delete_single_peak_keeps_siblings_and_rotation(demo_client):
+    from lemon_app.server import LemonApp
+
+    generated = demo_client.post('/api/peak_outfits', {'item_ids': [0, 3], 'render': False})['outfits']
+    first, second = generated
+    app = demo_client.app
+    history = app.store.peak_leads()
+    path = '/api/peak_outfits/delete'
+    assert demo_client.post(path, {'peak_id': first['peak_id']})['ok']
+    app.providers = LemonApp(demo=True, db_path=app.store.db_path,
+                             demo_dir=app.providers.mannequin_cache.parent).providers
+    assert demo_client.get('/api/peak_outfits')['outfits'] == [second]
+    assert not demo_client.post(path, {'peak_id': first['peak_id']})['ok']
+    assert demo_client.post(path, {'peak_id': second['peak_id']})['ok']
+    assert not demo_client.get('/api/peak_outfits')['outfits']
+    assert app.store.peak_leads() == history
