@@ -126,5 +126,9 @@ def test_peak_navigation_and_closet_filters(demo_client):
         page.locator('.peak-card').first.wait_for()
         assert page.locator('.peak-card').count() == count
         assert len(posts) == 1
-        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        for width, columns in [(1440, 5), (1024, 4), (768, 3), (390, 2)]:
+            page.set_viewport_size({'width': width, 'height': 844})
+            tracks = page.locator('#peakGallery').evaluate('el => getComputedStyle(el).gridTemplateColumns')
+            assert len(tracks.split()) == columns
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         browser.close()

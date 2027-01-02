@@ -267,13 +267,20 @@
   #peakStatus:empty { display: none; }
   #earlierRenders { margin-top: 20px; }
   #earlierRenders summary { font-size: 18px; }
-  .peak-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; align-items: start; }
+  .peak-grid {
+    display: grid; grid-template-columns: repeat(var(--columns, 5), minmax(0, 1fr));
+    gap: var(--gutter); align-items: start; overflow-wrap: anywhere;
+  }
+  @media (max-width: 1100px) { .peak-grid { --columns: 4; } }
+  @media (max-width: 930px) { .peak-grid { --columns: 3; } }
+  @media (max-width: 680px) { .peak-grid { --columns: 2; } }
   .peak-stage { background: #f4f4f2; aspect-ratio: 2/3; display: grid; border-radius: 20px; overflow: hidden; }
   .peak-stage img { width: 100%; height: 100%; min-height: 0; object-fit: contain; display: block; }
   .peak-fallback { display: grid; grid-auto-rows: minmax(0, 1fr); gap: 6px; min-height: 0; padding: 16px; }
   .peak-body { padding: 14px 4px; display: flex; flex-direction: column; gap: 10px; }
   .peak-title-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .peak-title-row h3 { margin: 0; font-size: 18px; line-height: 1.25; }
+  .peak-title-row strong { white-space: nowrap; }
+  .peak-title-row h3 { margin: 0; font-size: 16px; line-height: 1.25; }
   .peak-pieces { display: flex; flex-wrap: wrap; gap: 8px; }
   .peak-piece {
     display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px;
@@ -282,7 +289,7 @@
   button.peak-piece:hover { background: #eaeaea; }
   .peak-piece img { width: 36px; height: 42px; object-fit: cover; border-radius: 10px; }
   @media (max-width: 850px) {
-    .peak-grid, .studio-grid { grid-template-columns: minmax(0, 1fr); }
+    .studio-grid { grid-template-columns: minmax(0, 1fr); }
     .studio-controls { position: static; }
     .studio-preview { min-height: 64px; }
     .closet-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
