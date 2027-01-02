@@ -6,17 +6,25 @@
 <title>Lemon / Overview</title>
 <link rel="stylesheet" href="style.css">
 <script defer src="ui/lemon-mark.js"></script>
-<script defer src="theme.js"></script>
-<script defer src="ui/plaster.js"></script>
 </head>
 <body class="ry-light">
-<ry-plaster aria-hidden="true"></ry-plaster>
 <div class="ry-page">
 <header class="ry-head">
   <h1><a href="index.html"><lemon-mark></lemon-mark> Lemon</a></h1>
-  <nav aria-label="Lemon"><a href="index.html" aria-current="page">Overview</a> <span aria-hidden="true">/</span> <a href="outfits.html">Outfits</a> <span aria-hidden="true">/</span> <a href="architecture.html">Architecture</a> <span aria-hidden="true">/</span> <a href="https://github.com/hub-ry/lemon">Code ↗</a></nav>
+  <nav aria-label="Lemon">
+    <a href="index.html" aria-current="page">Overview</a>
+    <a href="outfits.html">Outfits</a>
+    <a href="architecture.html">Architecture</a>
+  </nav>
+  <a class="source" href="https://github.com/hub-ry/lemon">GitHub ↗</a>
 </header>
 <main>
+<section class="intro">
+  <div>
+    <h2>Would I <em>actually</em><br>wear this?</h2>
+    <p>I built Lemon because I want to buy fewer clothes and get more wear out of each one. It learns what I like, checks the seller’s measurements, and shows how a piece might work with clothes I already own.</p>
+    <a class="action" href="outfits.html">Browse 14 outfits <span aria-hidden="true">→</span></a>
+  </div>
   <figure>
     <div class="trio">
       <a href="outfits.html#look-1"><img src="img/look-1.jpg" alt="Black shell and tartan scarf"></a>
@@ -25,17 +33,9 @@
     </div>
     <figcaption>Peak Outfits · AI previews based on secondhand listings.</figcaption>
   </figure>
-<section>
-  <div>
-
-    <h2>Would I actually wear this?</h2>
-    <p>I built Lemon because I want to buy fewer clothes and get more wear out of each one. It learns what I like, checks the seller’s measurements, and shows how a piece might work with clothes I already own.</p>
-    <p><a href="outfits.html">Browse 14 generated outfits →</a></p>
-  </div>
-
 </section>
 <section class="pair">
-  <div><h3>A size 34 can still be too short.</h3></div>
+  <div><h3>A size 34 can still<br> be too short.</h3></div>
   <div><p>For pants I look for a 34-inch waist and at least a 33-inch inseam. If the seller only lists the waist, Lemon keeps the pair in the running and drafts a message asking for the missing measurement. I decide whether to send it.</p>
   <p>Big Brother is the part of Lemon that weighs fit, condition and price alongside visual taste. A great photo can only help so much if the pants won’t fit.</p>
   <p><a href="architecture.html">Follow a listing through Lemon →</a></p></div>
@@ -54,11 +54,7 @@
   <p>With diversity turned on, outerwear fell from 25 to 8 of the first 30 listings. My likes in the first 50 fell from 36 to 27.</p></div>
 </section>
 </main>
-<footer>By <a href="https://ryhub.dev/">Ryan Hubbart</a> · <select id="theme" aria-label="Color theme">
-  <option value="system">System</option>
-  <option value="light">Light</option>
-  <option value="dark">Dark</option>
-</select></footer>
+<footer>By <a href="https://ryhub.dev/">Ryan Hubbart ↗</a></footer>
 </div>
 </body>
 </html>
