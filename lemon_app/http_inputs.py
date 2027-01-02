@@ -60,7 +60,7 @@ def _valid_field(route, key, value):
     if key in ('urls', 'closet_ids', 'prospect_keys'):
         return isinstance(value, list) and all(isinstance(x, str) and x.strip() for x in value)
     if route == 'cohort_vote' and key == 'label':
-        return type(value) is int and value in (-1, 1)
+        return type(value) is int and value in (-1, 0, 1)
     return isinstance(value, str)
 
 
