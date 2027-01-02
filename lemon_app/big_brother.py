@@ -72,3 +72,45 @@ def fit_advice(item):
     if not waist:
         return Advice(-0.6, 'Ask for the waist measurement.')
     return Advice()
+
+
+def within_budget(item, cap):
+    if cap is None:
+        return True
+    if item.get('price') is None or item.get('currency', 'USD').upper() != 'USD':
+        return False
+    shipping = item.get('shipping')
+    if type(shipping) not in (float, int) or not math.isfinite(shipping) or shipping < 0:
+        shipping = 0
+    return item['price'] + shipping <= cap
+
+
+def purchase_advice(item):
+    """Apply purchase tradeoffs in rank-score units, independently of the taste model."""
+    fit = fit_advice(item)
+    if fit.misfit:
+        return fit
+    adjustment, warning = fit.adjustment, fit.warning
+    expert = item.get('expert') or {}
+    if expert.get('offline') or expert.get('score', 0) < 0:
+        expert = {}
+    verdict = expert.get('verdict')
+    deal = item.get('deal') or {}
+    if (item.get('condition') or '').strip().lower() in {'poor', 'damaged', 'worn', 'heavily worn', 'for parts'}:
+        adjustment -= 0.8
+        warning = warning or 'Seller reports wear. Check the flaws before buying.'
+    if expert.get('price_verdict') in {'OVERPRICED', 'RED_FLAG'}:
+        adjustment -= 0.9
+        warning = warning or expert.get('price_note') or 'Price flagged by the listing review.'
+    elif deal.get('badge') == 'HIGH':
+        adjustment -= 0.7
+        warning = warning or f"Ask is {deal['pct_diff']}% above the brand median. Check similar pieces."
+    if verdict == 'PASS':
+        adjustment -= 1.2
+        warning = warning or expert.get('one_liner') or 'The listing review recommends passing.'
+    elif not warning:
+        if verdict == 'BUY':
+            adjustment += 0.65
+        if deal.get('badge') in {'STEAL', 'GOOD'}:
+            adjustment += deal['boost']
+    return Advice(round(adjustment, 3), warning)

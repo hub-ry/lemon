@@ -4,7 +4,7 @@ import hashlib
 
 import numpy as np
 
-from lemon_app.big_brother import fit_advice
+from lemon_app.big_brother import purchase_advice, within_budget
 from lemon_app.config import DEFAULT_STYLE_CONFIG, LENS_CROP_DIR
 from lemon_app.discovery_ops import (
     CATEGORY_PRICE_CAPS,
@@ -160,9 +160,8 @@ class FeedEngine:
             return False, None
         if ctx['eff_category'] and it['category'] != ctx['eff_category']:
             return False, None
-        if ctx['eff_max_price'] is not None and (it['price'] is None or it['price'] > ctx['eff_max_price']):
-            return False, None
-        if ctx['use_bands'] and (it['price'] is None or it['price'] > effective_max_price(it['category'])):
+        cap = effective_max_price(it['category']) if ctx['use_bands'] else ctx['eff_max_price']
+        if not within_budget(it, cap):
             return False, None
         if ctx['eff_min_price'] is not None and (it['price'] is None or it['price'] < ctx['eff_min_price']):
             return False, None
@@ -181,20 +180,20 @@ class FeedEngine:
     def _score_candidate(self, it, ctx, exact_hits, exp_hits):
         """Score a single surviving listing using shared OOF weights or visual-seed similarity."""
         vec = self.catalog.vectors[it['id']]
-        deal_boost = it['deal']['boost'] if it.get('deal') else 0.0
         include_terms = ctx['include_terms']
 
         if ctx['seed_vec'] is not None:
             seed_mode = ctx.get('seed_mode')
             sim_val = float(vec @ ctx['seed_vec']) if (not seed_mode or it.get('embedding_mode') == seed_mode) else 0.0
-            score = sim_val * 4.0 + 0.15 * it['taste_score'] + 0.5 * deal_boost
+            score = sim_val * 4.0 + 0.15 * it['taste_score']
             if include_terms:
                 score += 0.9 * (exact_hits / len(include_terms)) + SEARCH_EXPANDED_WEIGHT * min(exp_hits, 3)
             return score
 
         mode = it.get('embedding_mode', 'raw')
         inspo_sim = float(self.catalog.inspo_affinity[it['id']]) if it['id'] < len(self.catalog.inspo_affinity) else 0.0
-        score = combine_rank_score(it['taste_score'], inspo_sim, deal_boost, self.catalog.rank_weights)
+        # The vote model learned to reward higher prices. Apply value only in purchase_advice.
+        score = combine_rank_score(it['taste_score'], inspo_sim, 0.0, self.catalog.rank_weights)
         if ctx['click_mat'] is not None:
             click_modes = ctx.get('click_modes')
             if click_modes is None:
@@ -225,7 +224,7 @@ class FeedEngine:
         nudge = parse_nudge(q)
         slot_cat = 'pants' if seed['slot'] == 'pants' else ''
         eff_category = category or nudge['category'] or slot_cat
-        eff_max_price = nudge['max_price'] if nudge['max_price'] is not None else max_price
+        eff_max_price = min((p for p in (nudge['max_price'], max_price) if p is not None), default=None)
         ctx = {
             'prospects': prospects,
             'dismissed': dismissed,
@@ -260,7 +259,7 @@ class FeedEngine:
             if not ok:
                 continue
             pq, exact_hits, exp_hits = match
-            advice = fit_advice(it)
+            advice = purchase_advice(it)
             if strict_fit and advice.misfit and not board and cohort != 'archive':
                 continue
             rank_score = self._score_candidate(it, ctx, exact_hits, exp_hits) + advice.adjustment
@@ -276,7 +275,7 @@ class FeedEngine:
                 'taste_score': it['taste_score'],
                 'embedding_mode': it.get('embedding_mode', 'raw'),
                 'photo_quality': pq,
-                'quip': advice.quip(it),
+                'purchase_adjustment': advice.adjustment, 'quip': advice.quip(it),
                 'expert_verdict': it['expert']['verdict'] if it['expert'] else None,
             }))
 
@@ -342,19 +341,17 @@ class FeedEngine:
                 continue
             if strict_fit and not it['in_size_ok']:
                 continue
-            if max_price is not None and (it['price'] is None or it['price'] > max_price):
-                continue
-            if use_bands and (it['price'] is None or it['price'] > effective_max_price(it['category'])):
+            cap = effective_max_price(it['category']) if use_bands else max_price
+            if not within_budget(it, cap):
                 continue
 
-            advice = fit_advice(it)
+            advice = purchase_advice(it)
             if strict_fit and advice.misfit:
                 continue
             vec = self.catalog.vectors[it['id']]
             sim = float(vec @ seed_vec)
             same_cat_bonus = 0.12 if it['category'] == seed_it['category'] else 0.0
-            deal_boost = it['deal']['boost'] if it.get('deal') else 0.0
-            score = advice.adjustment + sim * 4.0 + same_cat_bonus + 0.15 * it['taste_score'] + 0.3 * deal_boost
+            score = advice.adjustment + sim * 4.0 + same_cat_bonus + 0.15 * it['taste_score']
             p_info = prospects.get(lk)
             candidates.append((score, {
                 'id': it['id'], 'listing_key': lk, 'source': it['source'],
@@ -363,7 +360,7 @@ class FeedEngine:
                 'url': it['url'], 'photo': it['photo'],
                 'prospected': p_info is not None,
                 'board': p_info['board'] if p_info else 'Saved',
-                'quip': advice.quip(it),
+                'purchase_adjustment': advice.adjustment, 'quip': advice.quip(it),
                 'similarity': round(sim, 3),
             }))
 

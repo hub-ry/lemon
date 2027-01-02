@@ -116,3 +116,34 @@ def test_unknown_and_conflicting_inseams_drop_with_an_explanation(demo_client):
     item.update(title='Wool pants', measurements=[dict(dimension='inseam', value=34, unit='in',
                                                         source='description')])
     assert keys(demo_client.get(url))[0] == 'demo:2'
+
+
+def test_budget_includes_known_shipping_and_tighter_search_limit(demo_client):
+    item = demo_client.app.catalog.by_key['demo:2']
+    item.update(shipping=10, taste_score=99)
+    for path in ('/api/feed?category=pants&max_price=50&q=under+100',
+                 '/api/feed?seed_id=0&max_price=50', '/api/similar/0?max_price=50'):
+        assert 'demo:2' not in keys(demo_client.get(path))
+    assert 'demo:2' in keys(demo_client.get('/api/feed?category=pants&max_price=52'))
+
+
+def test_condition_price_and_critic_change_the_same_feed(demo_client):
+    item = demo_client.app.catalog.by_key['demo:2']
+    url = '/api/feed?category=pants'
+    for field, value in [
+        ('condition', 'Poor'),
+        ('deal', dict(badge='HIGH', boost=-0.2, pct_diff=52, median=28.0, count=9)),
+        ('expert', dict(verdict='PASS', score=10, one_liner='Damaged cuff')),
+        ('expert', dict(verdict='MAYBE', score=55, price_verdict='OVERPRICED')),
+    ]:
+        prev = item.get(field)
+        item[field] = value
+        feed = demo_client.get(url)
+        assert keys(feed)[0] != 'demo:2', field
+        match = next(i for i in feed['items'] if i['listing_key'] == 'demo:2')
+        assert match['quip']['tone'] == 'warn'
+        assert match['taste_score'] == item['taste_score']
+        assert match['purchase_adjustment'] < 0
+        item[field] = prev
+    demo_client.app.catalog.by_key['demo:8']['expert'] = dict(verdict='BUY', score=90, one_liner='Great cut')
+    assert keys(demo_client.get(url))[0] == 'demo:8'
