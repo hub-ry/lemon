@@ -334,3 +334,15 @@
     .peak-head { gap: 6px; margin: 8px 0 16px; }
     .peak-head h2 { width: 100%; }
   }
+
+  #boardForm { display: flex; gap: 8px; width: min(100%, 460px); }
+  #boardForm input { flex: 1; min-width: 0; border: 1px solid var(--rule); border-radius: 16px; padding: 10px 14px; }
+  #boardChoices { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; border: 0; padding: 0; margin: 0; min-width: 0; }
+  #boardChoices label { display: flex; align-items: center; gap: 10px; padding: 9px 15px 9px 10px; max-width: 100%; cursor: pointer; border-radius: 16px; background: #f5f5f3; }
+  #boardChoices label:has(:checked) { background: #faf8cf; }
+  #boardChoices input { accent-color: #191919; width: 18px; height: 18px; flex-shrink: 0; }
+  #boardChoices img { width: 44px; height: 48px; border-radius: 9px; object-fit: cover; }
+  #boardChoices strong, #boardChoices small { display: block; overflow-wrap: anywhere; }
+  #boardChoices small, #boardStatus, #lensStatus { color: var(--muted); font-size: 14px; }
+  #boardStatus { overflow-wrap: anywhere; margin: 14px 0 24px; }
+  #lensStatus:not(:empty) { margin: 8px var(--gutter); }

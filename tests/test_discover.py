@@ -48,3 +48,39 @@ def test_discover_selects_boards_and_persists_choices(demo_client, monkeypatch, 
         with pytest.raises(HTTPError) as err:
             client.post('/api/boards' + route, bad)
         assert err.value.code == 400
+
+
+def test_board_controls(demo_client, tmp_path, monkeypatch):
+    playwright = pytest.importorskip('playwright.sync_api')
+    from pathlib import Path
+    monkeypatch.setattr(pinterest_capture, 'DEFAULT_BOARDS_DIR', tmp_path)
+    monkeypatch.setattr(lens, 'load_or_encode_inspo', lambda pins, **kw: {
+        p['id']: demo_client.app.catalog.vectors[0] for p in pins})
+    with playwright.sync_playwright() as pw:
+        if not Path(pw.chromium.executable_path).exists():
+            pytest.skip('Requires Chromium')
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={'width': 390, 'height': 810})
+        page.set_default_timeout(3000)
+        page.goto(demo_client.base)
+        page.get_by_role('button', name='Discover', exact=True).click()
+        for name in ['hiking', 'work']:
+            url = f'https://www.pinterest.com/me/{name}/'
+            folder = tmp_path / ('me--' + name)
+            (folder / 'images').mkdir(parents=True)
+            Image.new('RGB', (64, 64)).save(folder / 'images/one.png')
+            (folder / 'manifest.json').write_text(json.dumps({
+                'board_url': url, 'stop_reason': 'end_of_board',
+                'pins': [{'local_path': 'images/one.png'}]}))
+            page.get_by_label('Pinterest board URL').fill(url)
+            page.get_by_role('button', name='Add board').click()
+            page.get_by_text(name.title(), exact=True).wait_for()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        all_boards = page.get_by_label('All boards')
+        all_boards.uncheck()
+        page.get_by_text('No boards selected', exact=False).wait_for()
+        page.get_by_text('Work', exact=True).click()
+        page.wait_for_function("document.querySelector('#allBoards').indeterminate")
+        all_boards.check()
+        page.wait_for_function("document.querySelectorAll('#boardChoices input:checked').length === 3")
+        browser.close()

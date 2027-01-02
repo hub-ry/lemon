@@ -18,7 +18,7 @@
   <button class="nav-btn active" data-view="explore" aria-label="Explore" title="Explore" aria-current="page">
     <svg viewBox="0 0 24 24"><path d="M3 10 12 2l9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>
   </button>
-  <button class="nav-btn" data-view="inspo" aria-label="Inspiration" title="Inspiration">
+  <button class="nav-btn" data-view="inspo" aria-label="Discover" title="Discover">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></svg>
   </button>
   <button class="nav-btn" data-view="peak" id="navPeak" aria-label="Peak Outfits" title="Peak Outfits">
@@ -118,7 +118,18 @@
   <div id="view-blind" class="hidden"></div>
   <div id="view-prospects" class="hidden"></div>
   <div id="view-closet" class="hidden"></div>
-  <div id="view-inspo" class="masonry hidden"></div>
+  <section id="view-inspo" class="hidden">
+    <div class="peak-head">
+      <h2>Discover</h2>
+      <form id="boardForm">
+        <input type="url" name="url" placeholder="Paste a Pinterest board link" aria-label="Pinterest board URL" required>
+        <button class="restyle-btn">Add board</button>
+      </form>
+    </div>
+    <fieldset id="boardChoices" aria-label="Boards for recommendations"></fieldset>
+    <p role="status" id="boardStatus"></p>
+    <div id="discoverPins" class="masonry"></div>
+  </section>
   <div id="view-flagged" class="hidden"></div>
 </main>
 

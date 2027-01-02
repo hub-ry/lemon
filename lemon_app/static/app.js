@@ -397,6 +397,8 @@ function filterBrand(brand) {
 function findByInspo(inspoId) {
   SEED_ID = null;
   LENS_ID = '';
+  document.getElementById('prefaceInput').value = '';
+  CATEGORY = '';
   INSPO_ID = inspoId;
   setView('explore');
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -751,15 +753,71 @@ async function renderStudioOutfit() {
     : `<div class="shimmer">${esc(res.error || 'Error')}</div>`;
 }
 
-async function loadInspo() {
-  const data = CLOSET_DATA || await api('/api/closet');
-  CLOSET_DATA = data;
-  document.getElementById('view-inspo').innerHTML = data.inspo.map(ins => `
+const boardForm = document.getElementById('boardForm');
+const boardChoices = document.getElementById('boardChoices');
+const boardStatus = document.getElementById('boardStatus');
+
+function drawBoards({boards, local}) {
+  const usable = boards.filter(b => b.pins.length);
+  const selected = usable.filter(b => b.enabled);
+  boardChoices.innerHTML = usable.length ? '<label><input type="checkbox" id="allBoards">All boards</label>' : '';
+  boardChoices.innerHTML += boards.map(b => `
+    <label>
+      <input type="checkbox" value="${esc(b.url)}" ${b.enabled ? 'checked' : ''} ${b.pins.length ? '' : 'disabled'}>
+      ${b.pins.length ? `<img src="${esc(b.pins[0].photo)}" alt="">` : ''}
+      <span><strong>${esc(b.name)}</strong><small>${b.pins.length ? b.pins.length + ' pins' : 'Unavailable · add again'}</small></span>
+    </label>`).join('');
+  const all = document.getElementById('allBoards');
+  if (all) {
+    all.checked = selected.length === usable.length;
+    all.indeterminate = selected.length > 0 && !all.checked;
+  }
+  boardStatus.textContent = selected.length
+    ? `${selected.length} ${selected.length === 1 ? 'board shapes' : 'boards shape'} your recommendations.`
+    : 'No boards selected. Using your usual preferences.';
+  const photos = new Map([...selected.flatMap(b => b.pins), ...local].map(pin => [pin.id, pin]));
+  document.getElementById('discoverPins').innerHTML = [...photos.values()].map(ins => `
     <div class="pin">
-      <button class="pin-open pin-frame" data-action="find-inspo" data-inspo-id="${esc(ins.id)}" title="Find similar listings & brands"><img src="${ins.photo}" loading="lazy" alt="${esc(ins.label)}"></button>
+      <button class="pin-open pin-frame" data-action="find-inspo" data-inspo-id="${esc(ins.id)}" title="Find similar listings & brands"><img src="${esc(ins.photo)}" loading="lazy" alt="${esc(ins.label)}"></button>
       <div class="pin-foot"><div class="pin-caption">${esc(ins.label)}</div></div>
     </div>`).join('');
 }
+
+let boardBusy = false;
+async function loadInspo(path = '/api/boards', payload) {
+  if (boardBusy) return;
+  boardBusy = true;
+  boardChoices.disabled = true;
+  boardForm.querySelector('button').disabled = true;
+  boardStatus.textContent = payload?.url ? 'Importing pins… This may take a few minutes.' : 'Loading boards…';
+  try {
+    const data = await api(path, payload && {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+    });
+    if (data.error) throw Error(data.error);
+    drawBoards(data);
+    if (payload?.url) boardForm.reset();
+  } catch (err) {
+    if (payload) {
+      try { drawBoards(await api('/api/boards')); } catch {}
+    }
+    boardStatus.textContent = err.message || 'Couldn’t load your boards.';
+  } finally {
+    boardChoices.disabled = false;
+    boardForm.querySelector('button').disabled = false;
+    boardBusy = false;
+  }
+}
+
+boardForm.addEventListener('submit', e => {
+  e.preventDefault();
+  loadInspo('/api/boards', {url: boardForm.elements.url.value.trim()});
+});
+boardChoices.addEventListener('change', e => {
+  const inputs = [...boardChoices.querySelectorAll('input:not(#allBoards):enabled')];
+  if (e.target.id === 'allBoards') inputs.forEach(input => input.checked = e.target.checked);
+  loadInspo('/api/boards/select', {urls: inputs.filter(input => input.checked).map(input => input.value)});
+});
 
 async function loadFlagged() {
   const data = await api('/api/flagged');
