@@ -196,9 +196,9 @@ def make_handler(app: LemonApp):
             """Block cross-origin browser POSTs, no-cors text/plain triggers, and DNS rebinding."""
             if not self._check_host():
                 return False
-            port = self.server.server_port
+            host = self.headers['Host'].strip().lower()
             origin = (self.headers.get('Origin') or '').strip().lower()
-            if origin and origin not in {f'http://127.0.0.1:{port}', f'http://localhost:{port}'}:
+            if origin != f'http://{host}' or not host.endswith(f':{self.server.server_port}'):
                 self._json({'ok': False, 'error': 'Forbidden origin'}, HTTPStatus.FORBIDDEN)
                 return False
             ctype = (self.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()

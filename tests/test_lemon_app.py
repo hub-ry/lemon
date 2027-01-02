@@ -103,7 +103,7 @@ def test_http_server_endpoints_end_to_end(tmp_path):
         req = urllib.request.Request(
             f'{base}/api/prospect',
             data=json.dumps({'listing_key': 'demo:1', 'board': 'Dark'}).encode(),
-            headers={'Content-Type': 'application/json'},
+            headers={'Content-Type': 'application/json', 'Origin': base},
             method='POST',
         )
         assert json.loads(urllib.request.urlopen(req, timeout=5).read())['ok'] is True
@@ -115,7 +115,7 @@ def test_http_server_endpoints_end_to_end(tmp_path):
         snap_req = urllib.request.Request(
             f'{base}/api/snapshot/0',
             data=json.dumps({'check_live': False}).encode(),
-            headers={'Content-Type': 'application/json'},
+            headers={'Content-Type': 'application/json', 'Origin': base},
             method='POST',
         )
         snap = json.loads(urllib.request.urlopen(snap_req, timeout=5).read())
@@ -134,7 +134,7 @@ def test_http_server_endpoints_end_to_end(tmp_path):
                 'cohort_id': 'demo', 'listing_key': 'demo:1', 'label': 1,
                 'arm': 'uniform', 'presented_idx': 7, 'elapsed_ms': 950,
             }).encode(),
-            headers={'Content-Type': 'application/json'},
+            headers={'Content-Type': 'application/json', 'Origin': base},
             method='POST',
         )
         assert json.loads(urllib.request.urlopen(cv_req, timeout=5).read())['ok'] is True
@@ -147,7 +147,7 @@ def test_http_server_endpoints_end_to_end(tmp_path):
         click_req = urllib.request.Request(
             f'{base}/api/click',
             data=json.dumps({'listing_key': 'demo:2'}).encode(),
-            headers={'Content-Type': 'application/json'},
+            headers={'Content-Type': 'application/json', 'Origin': base},
             method='POST',
         )
         click_res = json.loads(urllib.request.urlopen(click_req, timeout=5).read())
@@ -156,7 +156,7 @@ def test_http_server_endpoints_end_to_end(tmp_path):
         peak_req = urllib.request.Request(
             f'{base}/api/peak_outfits',
             data=json.dumps({'max_outfits': 3, 'render': False}).encode(),
-            headers={'Content-Type': 'application/json'},
+            headers={'Content-Type': 'application/json', 'Origin': base},
             method='POST',
         )
         peak_res = json.loads(urllib.request.urlopen(peak_req, timeout=5).read())
@@ -275,7 +275,7 @@ def test_post_rejects_cross_origin_dns_rebinding_and_non_json(tmp_path):
         # 2. Browser no-cors text/plain POST (no CORS preflight) must be rejected with 415.
         req_text_plain = urllib.request.Request(
             url, data=payload,
-            headers={'Content-Type': 'text/plain'},
+            headers={'Content-Type': 'text/plain', 'Origin': f'http://127.0.0.1:{port}'},
             method='POST',
         )
         try:
@@ -384,3 +384,18 @@ def test_lemon_app_import_isolation():
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert node.module.split('.')[0] not in forbidden, f'{py_file.name} imports {node.module}'
 
+
+
+def test_post_requires_origin_matching_the_actual_loopback_host(demo_client):
+    import pytest
+    import urllib.error
+
+    for origin in (None, demo_client.base.replace('127.0.0.1', 'localhost')):
+        headers = {'Content-Type': 'application/json'}
+        if origin:
+            headers['Origin'] = origin
+        req = urllib.request.Request(demo_client.base + '/api/click', data=b'{"listing_key":"demo:2"}', headers=headers)
+        with pytest.raises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(req, timeout=5)
+        assert err.value.code == 403
+    assert demo_client.get('/api/feed')['session_clicks'] == 0

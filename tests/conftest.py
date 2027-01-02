@@ -20,7 +20,7 @@ class DemoClient:
         req = urllib.request.Request(
             f'{self.base}{path}',
             data=json.dumps(body).encode(),
-            headers={'Content-Type': 'application/json'},
+            headers={'Content-Type': 'application/json', 'Origin': self.base},
             method='POST',
         )
         with urllib.request.urlopen(req, timeout=5) as r:
