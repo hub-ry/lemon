@@ -132,3 +132,28 @@ def test_peak_navigation_and_closet_filters(demo_client):
             assert len(tracks.split()) == columns
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         browser.close()
+
+
+def test_landscape_render_uses_full_card_height(demo_client):
+    with playwright.sync_playwright() as pw:
+        if not Path(pw.chromium.executable_path).exists():
+            pytest.skip('Install Playwright Chromium for UI checks')
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={'width': 1440, 'height': 900})
+        page.set_default_timeout(3000)
+        page.route('**/api/peak_outfits', lambda route: route.fulfill(
+            json={'outfits': [], 'earlier_renders': ['/wide.svg']}))
+        page.route('**/wide.svg', lambda route: route.fulfill(
+            content_type='image/svg+xml', body='<svg xmlns="http://www.w3.org/2000/svg" width="1344" height="768"/>'))
+        page.goto(demo_client.base)
+        page.locator('#navPeak').click()
+        card = page.locator('#earlierRenders .peak-stage')
+        image = card.locator('img')
+        image.wait_for()
+        image.evaluate('el => el.decode()')
+        frame, photo = card.bounding_box(), image.bounding_box()
+        assert photo['height'] == pytest.approx(frame['height'], abs=1)
+        assert photo['width'] / photo['height'] == pytest.approx(1344 / 768, abs=0.01)
+        assert photo['x'] + photo['width'] / 2 == pytest.approx(frame['x'] + frame['width'] / 2, abs=1)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        browser.close()
