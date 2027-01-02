@@ -14,7 +14,6 @@ JUNK_BRANDS = {
 WOMENS_RE = re.compile(r"\b(women'?s?|womens|ladies|female|girls)\b", re.I)
 BAD_TOP_SIZE_RE = re.compile(r"^(xxs|xs|s|small|m|med|medium|3xl|4xl|xxxl|xxxxl)$", re.I)
 TITLE_SMALL_RE = re.compile(r"\b(mens?\s+)?(xxs|xs|size\s+s|size\s+m|mens?\s+s|mens?\s+m)\b", re.I)
-WAIST_RE = re.compile(r"\bw?\s*(2[4-9]|3[0-9]|4[0-8])\s*(?:x\s*(2[6-9]|3[0-8])|\"|\bin\b)?", re.I)
 
 SYSTEM_PROMPT = """You are a brutally honest secondhand clothing critic who knows garments deeply.
 You are NOT a hype salesman and NEVER rationalize mediocre clothes. Most secondhand listings are a PASS.

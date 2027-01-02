@@ -399,3 +399,15 @@ def test_post_requires_origin_matching_the_actual_loopback_host(demo_client):
             urllib.request.urlopen(req, timeout=5)
         assert err.value.code == 403
     assert demo_client.get('/api/feed')['session_clicks'] == 0
+
+
+def test_runtime_has_no_experimental_imports():
+    import ast
+    from pathlib import Path
+
+    for path in (Path(__file__).resolve().parents[1] / 'lemon_app').rglob('*.py'):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom):
+                assert (node.module or '').split('.')[0] != 'discovery_lab', path.name
+            elif isinstance(node, ast.Import):
+                assert all(a.name.split('.')[0] != 'discovery_lab' for a in node.names), path.name

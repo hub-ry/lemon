@@ -17,7 +17,7 @@ from lemon_app.filters import deterministic_reject_reason, fit
 
 
 def _board_inspiration(url):
-    from discovery_lab import pinterest_capture as capture
+    from lemon_app import pinterest_capture as capture
 
     board = capture.DEFAULT_BOARDS_DIR.resolve() / capture.board_slug(url)
     manifest = json.loads((board / 'manifest.json').read_text())
@@ -301,7 +301,7 @@ class CatalogIndex:
         self.inspo_affinity = np.zeros(len(self.items), dtype=np.float32)
         if self.inspo:
             try:
-                from discovery_lab.lens import load_or_encode_inspo
+                from lemon_app.lens import load_or_encode_inspo
 
                 self.inspo_vecs = load_or_encode_inspo(
                     self.inspo, strip_bg=self.embedding_mode == 'nobg', cache_path=board_cache,

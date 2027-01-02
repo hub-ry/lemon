@@ -15,7 +15,7 @@ from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
-from discovery_ops import (
+from lemon_app.discovery_ops import (
     combine_rank_score,
     compute_deal_signal,
     diversify_feed,
@@ -23,7 +23,7 @@ from discovery_ops import (
     infer_category,
     multi_interest_scores,
 )
-from expert import deterministic_reject_reason
+from lemon_app.filters import deterministic_reject_reason
 from extract import OUT, ROOT
 from policy import fit
 

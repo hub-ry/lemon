@@ -114,7 +114,7 @@ def test_pinterest_board_drives_feed_and_serves_only_manifest_images(tmp_path, m
     import pytest
     from PIL import Image
 
-    from discovery_lab import lens, pinterest_capture
+    from lemon_app import lens, pinterest_capture
     from lemon_app import catalog, server
 
     cache, cohorts = _make_fake_cache(tmp_path, cohort_modes=[('new', False)])

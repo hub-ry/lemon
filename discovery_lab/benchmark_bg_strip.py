@@ -16,10 +16,12 @@ from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 from transformers import SiglipVisionConfig, SiglipVisionModel
 
-from benchmark_moda import REPO_ID as MODA_REPO, bootstrap_delta, eval_scores
+from benchmark_moda import eval_scores
+from lemon_app.vision_weights import MODA_REPO
+from lemon_app.cohort_metrics import bootstrap_delta
 from extract import OUT
 from policy import fit
-from siglip import convert
+from lemon_app.vision_weights import convert
 
 SIGLIP_NOBG = OUT / 'siglip_nobg.npz'
 MODA_NOBG = OUT / 'moda_nobg.npz'

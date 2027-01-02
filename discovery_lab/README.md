@@ -1,6 +1,6 @@
 # Lemon discovery lab
 
-These are offline experiments. The app in ../lemon_app imports the shared ranking code from here.
+These offline experiments use shared ranking and vision code from `../lemon_app/`.
 Run from this directory with the external image cache mounted. The local Python
 used here was /usr/local/bin/python3. Dependencies are numpy, scikit-learn,
 threadpoolctl, Pillow, torch, transformers, safetensors and pytest.

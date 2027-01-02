@@ -10,8 +10,6 @@ from sklearn.preprocessing import normalize
 from lemon_app.config import OUT
 
 INSPO_VEC_CACHE = OUT / 'inspo_vecs.npz'
-LENS_CROP_DIR = OUT / 'lens_crops'
-LENS_CROP_DIR.mkdir(parents=True, exist_ok=True)
 
 GARMENT_CLASSES = {
     'top': (3,),
@@ -56,8 +54,8 @@ def _load_models():
         from safetensors.torch import load_file
         from transformers import SiglipVisionConfig, SiglipVisionModel
 
-        from discovery_lab.benchmark_moda import REPO_ID as MODA_REPO
-        from discovery_lab.siglip import convert
+        from lemon_app.vision_weights import MODA_REPO
+        from lemon_app.vision_weights import convert
 
         device = 'mps' if torch.backends.mps.is_available() else 'cpu'
         siglip_path = next(

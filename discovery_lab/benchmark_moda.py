@@ -11,7 +11,8 @@ from threadpoolctl import threadpool_limits
 from lemon_app.config import OUT
 from lemon_app.filters import fit
 
-REPO_ID = 'HopitAI/moda-fashion-distilled'
+from lemon_app.vision_weights import MODA_REPO as REPO_ID
+from lemon_app.cohort_metrics import bootstrap_delta
 CACHE = OUT / 'moda.npz'
 
 
@@ -20,7 +21,7 @@ def encode_moda(rows):
     from huggingface_hub import hf_hub_download
     from safetensors.torch import load_file
     from transformers import SiglipVisionConfig, SiglipVisionModel
-    from discovery_lab.siglip import convert
+    from lemon_app.vision_weights import convert
 
     weights_path = hf_hub_download(repo_id=REPO_ID, filename='open_clip_model.safetensors')
     raw = load_file(weights_path)
@@ -57,20 +58,6 @@ def load_or_encode(rows):
     x = encode_moda(rows)
     np.savez_compressed(CACHE, x=x, ids=ids)
     return normalize(x)
-
-
-def bootstrap_delta(y_true, s_a, s_b, metric_fn, n_boot=1000, seed=7):
-    rng = np.random.default_rng(seed)
-    n = len(y_true)
-    deltas = []
-    for _ in range(n_boot):
-        idx = rng.integers(0, n, size=n)
-        yt = y_true[idx]
-        if len(np.unique(yt)) < 2:
-            continue
-        deltas.append(metric_fn(yt, s_b[idx]) - metric_fn(yt, s_a[idx]))
-    lo, hi = np.percentile(deltas, [2.5, 97.5])
-    return float(np.mean(deltas)), float(lo), float(hi)
 
 
 def eval_scores(name, truth, s, prices):

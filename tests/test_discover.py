@@ -5,7 +5,7 @@ from urllib.request import urlopen
 import pytest
 from PIL import Image
 
-from discovery_lab import lens, pinterest_capture
+from lemon_app import lens, pinterest_capture
 
 
 def test_discover_selects_boards_and_persists_choices(demo_client, monkeypatch, tmp_path):

@@ -2,12 +2,11 @@
 from pathlib import Path
 
 from lemon_app.config import MANNEQUIN_CACHE, SNAPSHOT_CACHE
-from lemon_app.critic import check_item_liveness, get_or_build_snapshot, sweep_liveness
+from lemon_app.critic import get_or_build_snapshot, sweep_liveness
 from lemon_app.mannequin import (
     generate_mannequin,
     generate_multi_item_mannequin,
     mannequin_cache_key,
-    suggest_closet_pairings,
 )
 from lemon_app.outfits import enforce_outfit_slots, generate_peak_outfits
 
@@ -49,14 +48,8 @@ class VisionProviders:
         images = [f'/photo/mannequin/{name}' for name in earlier if (self.mannequin_cache / name).is_file()]
         return {'outfits': outfits, 'earlier_renders': [url for url in images if url not in saved]}
 
-    def suggest_closet_pairings(self, item):
-        return suggest_closet_pairings(self.catalog, item)
-
     def mannequin_cache_key(self, listing_key, closet_ids, backend='gemini', shoe_style='black leather lug-sole derbies'):
         return mannequin_cache_key(listing_key, closet_ids, backend=backend, shoe_style=shoe_style)
-
-    def check_item_liveness(self, item, ttl_hours=6):
-        return check_item_liveness(self.catalog, self.store, item, ttl_hours=ttl_hours)
 
     def sweep_liveness(self, listing_keys, max_items=15):
         return sweep_liveness(self.catalog, self.store, listing_keys, max_items=max_items)

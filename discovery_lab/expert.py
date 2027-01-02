@@ -16,16 +16,7 @@ from threadpoolctl import threadpool_limits
 
 from lemon_app.config import OUT, ROOT
 from lemon_app.discovery_ops import compute_deal_signal
-from lemon_app.filters import (  # noqa: F401
-    BAD_TOP_SIZE_RE,
-    JUNK_BRANDS,
-    SYSTEM_PROMPT,
-    TITLE_SMALL_RE,
-    WAIST_RE,
-    WOMENS_RE,
-    deterministic_reject_reason,
-    fit,
-)
+from lemon_app.filters import SYSTEM_PROMPT, deterministic_reject_reason, fit
 
 CACHE_OUT = OUT / 'expert_40_v2.json'
 BIBLE_PATH = ROOT / 'taste_bible.md'

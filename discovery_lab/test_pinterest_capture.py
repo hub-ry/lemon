@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 from PIL import Image
 import pytest
 
-from discovery_lab.pinterest_capture import (
+from lemon_app.pinterest_capture import (
     board_slug,
     canonical_pinimg_key,
     detect_login_or_challenge,
@@ -283,3 +283,20 @@ def test_cli_preview_preserves_downloaded_manifest(capture):
     assert capture.run('--no-download') == 0
     assert capture.manifest.read_bytes() == original
     assert json.loads(capture.manifest.with_name('preview.json').read_text())['pin_count'] == 2
+
+
+def test_capture_cli_from_uninstalled_checkout():
+    import os
+    import subprocess
+    from pathlib import Path
+
+    import PIL
+
+    result = subprocess.run(
+        [sys.executable, '-S', 'pinterest_capture.py', '--help'],
+        cwd=Path(__file__).resolve().parent,
+        env={**os.environ, 'PYTHONPATH': str(Path(PIL.__file__).resolve().parents[1])},
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert 'login,capture,status' in result.stdout

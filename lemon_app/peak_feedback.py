@@ -34,7 +34,7 @@ def _garments(raw):
 
 def _encode(store, identity, crops):
     try:
-        from discovery_lab.lens import _encode_pil_batch
+        from lemon_app.lens import _encode_pil_batch
         vectors = _encode_pil_batch(crops).astype('<f4')
         store.update_peak_vectors(identity, vectors.tobytes())
     except Exception:
@@ -68,7 +68,7 @@ def _photo_color(path):
 
 @lru_cache(maxsize=32)
 def _owned_vector(path):
-    from discovery_lab.lens import encode_image_bytes
+    from lemon_app.lens import encode_image_bytes
     return encode_image_bytes(Path(path).read_bytes(), segment=False)[0]
 
 

@@ -88,7 +88,7 @@ def test_evaluate_cohort_metrics(tmp_path, monkeypatch, capsys):
 
 
 def test_stage0_catches_title_inseam_when_size_is_bare_waist():
-    from expert import deterministic_reject_reason
+    from lemon_app.filters import deterministic_reject_reason
     # Bare W34 size must not hide a 30" inseam stated in the listing title
     assert deterministic_reject_reason({
         'price': 20.0,

@@ -41,7 +41,7 @@ class FeedEngine:
         if inspo_id not in self.catalog.inspo_by_id:
             return None, None
         if self.catalog.inspo_vecs is None:
-            from discovery_lab.lens import load_or_encode_inspo
+            from lemon_app.lens import load_or_encode_inspo
 
             self.catalog.inspo_vecs = load_or_encode_inspo(
                 self.catalog.inspo, strip_bg=(getattr(self.catalog, 'embedding_mode', 'raw') == 'nobg'),
@@ -51,7 +51,7 @@ class FeedEngine:
 
     def register_lens_upload(self, data_url, label='Uploaded photo', slot='auto'):
         """Segment garment and encode an uploaded photo for visual search + dynamic brand discovery."""
-        from discovery_lab.lens import encode_lens_views
+        from lemon_app.lens import encode_lens_views
 
         raw_b64 = data_url.split(',', 1)[1] if ',' in data_url else data_url
         if len(raw_b64) > 16 * 1024 * 1024:
@@ -367,7 +367,7 @@ class FeedEngine:
     def get_cohort_metrics(self, cohort_id=''):
         if not self.catalog.cohorts:
             return {'cohort_id': '', 'status': 'no_cohorts'}
-        from discovery_lab.ingest_cohort import evaluate_cohort
+        from lemon_app.cohort_metrics import evaluate_cohort
 
         cid = cohort_id or self.catalog.cohorts[-1]['cohort_id']
         return evaluate_cohort(cid, db_path=self.store.db_path)

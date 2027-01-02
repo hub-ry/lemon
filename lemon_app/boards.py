@@ -4,7 +4,7 @@ import os
 
 import numpy as np
 
-from discovery_lab import pinterest_capture as capture
+from lemon_app import pinterest_capture as capture
 from lemon_app.catalog import _board_inspiration
 from lemon_app.discovery_ops import multi_interest_scores
 
@@ -26,7 +26,7 @@ class DiscoverBoards:
         self._refresh()
 
     def _load(self, url):
-        from discovery_lab.lens import load_or_encode_inspo
+        from lemon_app.lens import load_or_encode_inspo
 
         pins, folder = _board_inspiration(url)
         mode = self.catalog.embedding_mode
