@@ -206,8 +206,7 @@ def test_lens_keeps_original_even_when_crop_says_pants(demo_client, monkeypatch,
     import base64
     from pathlib import Path
 
-    from lemon_app import lens
-    from lemon_app import ranking
+    from lemon_app import lens, ranking
 
     app = demo_client.app
     item = app.catalog.by_id[0]

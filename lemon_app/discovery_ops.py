@@ -387,7 +387,6 @@ def presentation_audit(votes, min_votes=8):
     queue the score/position correlation should sit near zero.
     """
     import numpy as np
-
     from scipy.stats import spearmanr
 
     rows = sorted((v for v in votes if v[0] is not None), key=lambda v: v[0])

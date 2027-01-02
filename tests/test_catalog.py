@@ -108,14 +108,13 @@ def test_mixed_raw_and_nobg_cohorts_never_compare_cross_space(tmp_path):
 
 def test_pinterest_board_drives_feed_and_serves_only_manifest_images(tmp_path, monkeypatch):
     import threading
-    from urllib.request import urlopen
     from urllib.error import HTTPError
+    from urllib.request import urlopen
 
     import pytest
     from PIL import Image
 
-    from lemon_app import lens, pinterest_capture
-    from lemon_app import catalog, server
+    from lemon_app import catalog, lens, pinterest_capture, server
 
     cache, cohorts = _make_fake_cache(tmp_path, cohort_modes=[('new', False)])
     monkeypatch.setattr(catalog, 'OUT', cache)

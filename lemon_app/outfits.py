@@ -4,11 +4,11 @@ import json
 import urllib.request
 
 from lemon_app.big_brother import fit_advice, within_budget
+from lemon_app.config import SSL_CTX, TEXT_MODEL
 from lemon_app.discovery_ops import effective_max_price
+from lemon_app.mannequin import generate_multi_item_mannequin
 from lemon_app.peak_feedback import PeakPreferences
 from lemon_app.ranking import FeedEngine
-from lemon_app.config import SSL_CTX, TEXT_MODEL
-from lemon_app.mannequin import generate_multi_item_mannequin
 
 
 def enforce_outfit_slots(catalog, listing_ids, closet_ids, cand_by_id):

@@ -11,7 +11,7 @@ import json
 import re
 import sys
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -56,7 +56,7 @@ LOGIN_WALL_PHRASES = (
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
 
 
 def normalize_board_url(raw: str) -> str:
@@ -187,9 +187,11 @@ def extract_pins_from_feed_json(payload: dict, url='', board_id='', request_opti
     resource = payload.get('resource') or {}
     options = resource.get('options') or {}
     request_options = request_options or {}
-    if options.get('board_id') and request_options.get('board_id'):
-        if str(options['board_id']) != str(request_options['board_id']):
-            return []
+    if (
+        options.get('board_id') and request_options.get('board_id')
+        and str(options['board_id']) != str(request_options['board_id'])
+    ):
+        return []
     if url and request_options.get('board_url') and not _same_board(request_options['board_url'], url):
         return []
     data = (payload.get('resource_response') or {}).get('data')
@@ -512,9 +514,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.cmd == 'capture':
-        if args.limit < 1 or args.max_idle < 1 or args.max_scrolls < 0 or args.scroll_pause < 0:
-            parser.error('limit and max-idle must be positive, scroll counts and delays nonnegative')
+    if args.cmd == 'capture' and (
+        args.limit < 1 or args.max_idle < 1 or args.max_scrolls < 0 or args.scroll_pause < 0
+    ):
+        parser.error('limit and max-idle must be positive, scroll counts and delays nonnegative')
     try:
         return int(args.func(args))
     except (ValueError, OSError) as exc:

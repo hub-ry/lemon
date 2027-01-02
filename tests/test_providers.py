@@ -302,6 +302,7 @@ def test_peak_deletion_prevents_repeating_pair_and_keeps_listing(demo_client, up
 
 def test_prior_render_feedback_changes_pairing_without_network(demo_client, upstream):
     from PIL import Image
+
     from lemon_app.server import LemonApp
 
     app = demo_client.app

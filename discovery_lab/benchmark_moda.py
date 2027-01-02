@@ -8,11 +8,11 @@ from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
+from lemon_app.cohort_metrics import bootstrap_delta
 from lemon_app.config import OUT
 from lemon_app.filters import fit
-
 from lemon_app.vision_weights import MODA_REPO as REPO_ID
-from lemon_app.cohort_metrics import bootstrap_delta
+
 CACHE = OUT / 'moda.npz'
 
 
@@ -21,6 +21,7 @@ def encode_moda(rows):
     from huggingface_hub import hf_hub_download
     from safetensors.torch import load_file
     from transformers import SiglipVisionConfig, SiglipVisionModel
+
     from lemon_app.vision_weights import convert
 
     weights_path = hf_hub_download(repo_id=REPO_ID, filename='open_clip_model.safetensors')

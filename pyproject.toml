@@ -33,7 +33,7 @@ dev = [
 ]
 
 [tool.ruff.lint]
-select = ["E9", "F"]
+select = ["E9", "F", "I", "B", "UP", "PIE", "SIM"]
 
 [tool.setuptools.packages.find]
 include = ["lemon_app*", "discovery_lab*"]

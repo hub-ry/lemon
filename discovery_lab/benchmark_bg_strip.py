@@ -7,8 +7,11 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from benchmark_moda import eval_scores
+from extract import OUT
 from huggingface_hub import hf_hub_download
 from PIL import Image, ImageOps
+from policy import fit
 from rembg import new_session, remove
 from safetensors.torch import load_file
 from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
@@ -16,12 +19,8 @@ from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 from transformers import SiglipVisionConfig, SiglipVisionModel
 
-from benchmark_moda import eval_scores
-from lemon_app.vision_weights import MODA_REPO
 from lemon_app.cohort_metrics import bootstrap_delta
-from extract import OUT
-from policy import fit
-from lemon_app.vision_weights import convert
+from lemon_app.vision_weights import MODA_REPO, convert
 
 SIGLIP_NOBG = OUT / 'siglip_nobg.npz'
 MODA_NOBG = OUT / 'moda_nobg.npz'

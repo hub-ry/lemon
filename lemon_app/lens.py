@@ -1,7 +1,7 @@
 """Offline SigLIP + MODA visual encoder and fashn-human-parser garment cutout for Lemon Lens."""
+import threading
 from io import BytesIO
 from pathlib import Path
-import threading
 
 import numpy as np
 from PIL import Image, ImageChops, ImageOps
@@ -54,8 +54,7 @@ def _load_models():
         from safetensors.torch import load_file
         from transformers import SiglipVisionConfig, SiglipVisionModel
 
-        from lemon_app.vision_weights import MODA_REPO
-        from lemon_app.vision_weights import convert
+        from lemon_app.vision_weights import MODA_REPO, convert
 
         device = 'mps' if torch.backends.mps.is_available() else 'cpu'
         siglip_path = next(
@@ -174,7 +173,7 @@ def encode_lens_views(raw_bytes, slot='auto'):
     # Screenshots often include wide, uniform margins around the product.
     corner = Image.new('RGB', image.size, image.getpixel((0, 0)))
     box = ImageChops.difference(image, corner).convert('L').point(lambda x: 255 if x > 6 else 0).getbbox()
-    if box and 40 <= box[2] - box[0] and 40 <= box[3] - box[1] and box != (0, 0, *image.size):
+    if box and box[2] - box[0] >= 40 and box[3] - box[1] >= 40 and box != (0, 0, *image.size):
         views.append(image.crop(box))
     try:
         crop, meta = segment_garment(image, slot=slot)

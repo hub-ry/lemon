@@ -8,7 +8,6 @@ from pathlib import Path
 
 from PIL import Image
 
-from lemon_app.measurements import render_fit
 from lemon_app.config import (
     BASES_DIR,
     BFL_ENDPOINTS,
@@ -18,6 +17,7 @@ from lemon_app.config import (
     PREBAKED_BASES,
     SSL_CTX,
 )
+from lemon_app.measurements import render_fit
 
 
 def _fabric_palette(path):
@@ -28,7 +28,7 @@ def _fabric_palette(path):
     fabric.thumbnail((256, 256))
     samples = fabric.quantize(colors=4).convert('RGB')
     colors = sorted(samples.getcolors(), reverse=True)
-    return ', '.join('#%02x%02x%02x' % rgb for count, rgb in colors if count >= samples.width * samples.height * 0.05)
+    return ', '.join('#' + bytes(rgb).hex() for count, rgb in colors if count >= samples.width * samples.height * 0.05)
 
 
 def suggest_closet_pairings(catalog, item):

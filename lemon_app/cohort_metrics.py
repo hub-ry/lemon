@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
 
-from lemon_app.config import DB_PATH, COHORTS_DIR
+from lemon_app.config import COHORTS_DIR, DB_PATH
 from lemon_app.discovery_ops import presentation_audit
 
 

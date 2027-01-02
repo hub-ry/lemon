@@ -6,13 +6,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from extract import OUT, ROOT
 from PIL import Image, ImageDraw, ImageOps
+from policy import chronological, collaborative, fit, groups, replay
 from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
-
-from extract import OUT, ROOT
-from policy import chronological, collaborative, fit, groups, replay
 
 
 def load():

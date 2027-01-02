@@ -1,10 +1,10 @@
 """Local negative examples for whole outfits, separate from garment preferences."""
-from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
 import hashlib
-from io import BytesIO
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np

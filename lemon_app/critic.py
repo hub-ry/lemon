@@ -3,7 +3,7 @@ import base64
 import hashlib
 import json
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from lemon_app.big_brother import fit_advice
@@ -11,7 +11,11 @@ from lemon_app.config import SSL_CTX, TEXT_MODEL
 from lemon_app.discovery_ops import suggest_outfit_recipes
 from lemon_app.filters import SYSTEM_PROMPT
 from lemon_app.liveness import check_listing_url
-from lemon_app.mannequin import mannequin_cache_key, render_identity, suggest_closet_pairings
+from lemon_app.mannequin import (
+    mannequin_cache_key,
+    render_identity,
+    suggest_closet_pairings,
+)
 
 
 def check_item_liveness(catalog, store, item, ttl_hours=6):
@@ -21,7 +25,7 @@ def check_item_liveness(catalog, store, item, ttl_hours=6):
     if cached and cached.get('checked_at'):
         try:
             ts = datetime.fromisoformat(cached['checked_at'].replace('Z', '+00:00'))
-            age_h = (datetime.now(timezone.utc) - ts).total_seconds() / 3600.0
+            age_h = (datetime.now(UTC) - ts).total_seconds() / 3600.0
             if age_h < ttl_hours:
                 return cached
         except ValueError:

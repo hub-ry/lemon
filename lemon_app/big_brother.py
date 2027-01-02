@@ -2,8 +2,14 @@
 import math
 from dataclasses import dataclass
 
-from lemon_app.measurements import BODY_LENGTH_TARGET, CM_PER_INCH, INSEAM_TARGET, comparable_cm, measured_dimensions
 from lemon_app.discovery_ops import build_big_brother_quip, normalize_size
+from lemon_app.measurements import (
+    BODY_LENGTH_TARGET,
+    CM_PER_INCH,
+    INSEAM_TARGET,
+    comparable_cm,
+    measured_dimensions,
+)
 
 
 @dataclass(frozen=True)

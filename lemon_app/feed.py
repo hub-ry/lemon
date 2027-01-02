@@ -126,9 +126,11 @@ class FeedFilters:
         if self.gems_only:
             if not is_gem(item):
                 return None
-        elif not (self.board or self.search.requested or self.seed.vec is not None):
-            if item.get('photo_quality', 0.78) < PHOTO_QUALITY_CUTOFF:
-                return None
+        elif (
+            not self.board and not self.search.requested and self.seed.vec is None
+            and item.get('photo_quality', 0.78) < PHOTO_QUALITY_CUTOFF
+        ):
+            return None
         if self.hide_pants and item['category'] == 'pants':
             return None
         if self.board and (not prospect or prospect['board'] != self.board):

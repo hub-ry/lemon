@@ -5,12 +5,11 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from sklearn.preprocessing import normalize
-from threadpoolctl import threadpool_limits
-
 from evaluate import load
 from policy import collaborative, fit
 from siglip import embeddings
+from sklearn.preprocessing import normalize
+from threadpoolctl import threadpool_limits
 
 
 def files(folder):

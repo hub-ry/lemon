@@ -17,7 +17,7 @@ def chronological(x, y, times, start):
         recent = x[max(0, i-40):i]
         signs = 2*y[max(0, i-40):i]-1
         direction = normalize([(signs-signs.mean()) @ recent])[0]
-        predictions.extend(zip(scores, scores + 2*x[i:j] @ direction))
+        predictions.extend(zip(scores, scores + 2*x[i:j] @ direction, strict=True))
     return np.array(predictions).T
 
 

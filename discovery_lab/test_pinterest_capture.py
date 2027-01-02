@@ -6,8 +6,8 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
-from PIL import Image
 import pytest
+from PIL import Image
 
 from lemon_app.pinterest_capture import (
     board_slug,
@@ -173,7 +173,7 @@ def capture(monkeypatch, tmp_path):
                     self.handler(SimpleNamespace(
                         url='https://www.pinterest.com/resource/BoardFeedResource/get/?' + query,
                         headers={'content-type': 'application/json'}, status=200,
-                        json=lambda: {'resource_response': {'data': pins}},
+                        json=lambda pins=pins: {'resource_response': {'data': pins}},
                     ))
 
         def evaluate(self, js):

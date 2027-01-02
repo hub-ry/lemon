@@ -1,13 +1,13 @@
 """SQLite persistence for prospects, dismissed items, threads, sessions, and cohort votes."""
-from contextlib import contextmanager
 import hashlib
 import json
 import re
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
-from lemon_app.peak_feedback import deleted_example, learn_render
 from lemon_app.config import DB_PATH, DEFAULT_THREADS, utc_now
+from lemon_app.peak_feedback import deleted_example, learn_render
 
 
 class ProspectStore:

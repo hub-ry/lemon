@@ -35,8 +35,7 @@ def test_bad_bodies_do_not_write_or_trigger_generation(demo_client):
 def test_duplicate_lens_upload_does_not_evict_another_search(demo_client, monkeypatch, tmp_path):
     import base64
 
-    from lemon_app import lens
-    from lemon_app import ranking
+    from lemon_app import lens, ranking
 
     app = demo_client.app
     monkeypatch.setattr(ranking, 'LENS_CROP_DIR', tmp_path)

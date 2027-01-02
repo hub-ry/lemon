@@ -2,7 +2,7 @@
 import json
 import os
 import ssl
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import certifi
@@ -87,7 +87,7 @@ DEFAULT_STYLE_CONFIG = {
 
 
 def utc_now():
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
 
 
 def load_optional_env(key_name, root=ROOT):

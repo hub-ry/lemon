@@ -194,6 +194,7 @@ def test_sold_items_hidden_from_explore_and_scrape_plan_builds(tmp_path):
 
 def test_oof_decision_scores_are_out_of_sample():
     import numpy as np
+
     from lemon_app.catalog import oof_decision_scores
 
     rng = np.random.default_rng(7)
@@ -203,7 +204,7 @@ def test_oof_decision_scores_are_out_of_sample():
     scores = oof_decision_scores(X, y, n_splits=5)
     assert scores.shape == (40,)
     assert np.isfinite(scores).all()
-    assert not ((scores[:20].min() > scores[20:].max()))
+    assert not (scores[:20].min() > scores[20:].max())
 
 
 def test_blind_queue_team_draft_interleaving_unbiased(tmp_path):
@@ -387,8 +388,9 @@ def test_lemon_app_import_isolation():
 
 
 def test_post_requires_origin_matching_the_actual_loopback_host(demo_client):
-    import pytest
     import urllib.error
+
+    import pytest
 
     for origin in (None, demo_client.base.replace('127.0.0.1', 'localhost')):
         headers = {'Content-Type': 'application/json'}

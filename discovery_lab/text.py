@@ -3,9 +3,8 @@ import json
 
 import numpy as np
 import torch
-from transformers import AutoModel, AutoTokenizer
-
 from extract import OUT
+from transformers import AutoModel, AutoTokenizer
 
 if __name__ == '__main__':
     torch.set_num_threads(3)

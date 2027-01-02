@@ -10,7 +10,7 @@ import ssl
 import sys
 import urllib.request
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import certifi
@@ -24,11 +24,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from lemon_app import cohort_metrics  # noqa: E402
-
-from lemon_app.vision_weights import MODA_REPO
 from lemon_app.config import OUT  # noqa: E402
 from lemon_app.discovery_ops import effective_max_price, infer_category, normalize_size  # noqa: E402
 from lemon_app.filters import deterministic_reject_reason, fit  # noqa: E402
+from lemon_app.vision_weights import MODA_REPO
 
 COHORTS_DIR = OUT / 'cohorts'
 EXTREME_COHORT_IMGS = Path('/Volumes/EXTREME/depop-finder-image-cache/cohorts')
@@ -39,7 +38,7 @@ _PRICE_RE = re.compile(r'([0-9]+(?:\.[0-9]+)?)')
 
 
 def utc_now():
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
 
 
 def parse_price(val):
@@ -201,6 +200,7 @@ def _encode_vit_model(rows, state_dict, batch_size=32, label='model', strip_bg=F
 def encode_both_encoders(rows, strip_bg=False):
     from huggingface_hub import hf_hub_download
     from safetensors.torch import load_file
+
     from lemon_app.vision_weights import convert
 
     siglip_path = next(Path.home().glob('.cache/huggingface/hub/models--timm--ViT-B-16-SigLIP/snapshots/*/open_clip_model.safetensors'))

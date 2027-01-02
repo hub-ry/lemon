@@ -151,7 +151,7 @@ def test_presentation_audit_flags_rank_ordered_queue():
 
     rng = np.random.default_rng(0)
     perm = rng.permutation(n)
-    shuffled = [(int(pos), 1000, lbl, score) for pos, (_, _, lbl, score) in zip(perm, ordered)]
+    shuffled = [(int(pos), 1000, lbl, score) for pos, (_, _, lbl, score) in zip(perm, ordered, strict=True)]
     assert abs(ops.presentation_audit(shuffled)['score_position_spearman']) < 0.3
 
 

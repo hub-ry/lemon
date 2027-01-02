@@ -17,7 +17,16 @@ from lemon_app.discovery_ops import (
     effective_max_price,
     parse_nudge,
 )
-from lemon_app.feed import Eligibility, FeedFilters, Match, Search, SessionSignals, VisualSeed, is_gem, listing_card
+from lemon_app.feed import (
+    Eligibility,
+    FeedFilters,
+    Match,
+    Search,
+    SessionSignals,
+    VisualSeed,
+    is_gem,
+    listing_card,
+)
 
 CLICK_DECAY = 0.78
 CLICK_WEIGHT = 0.45

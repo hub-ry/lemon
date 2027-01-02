@@ -12,7 +12,13 @@ from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
 from lemon_app.config import CLOSET_DIR, COHORTS_DIR, INSPO_DIR, OUT, ROOT
-from lemon_app.discovery_ops import compute_deal_signal, fit_meta_ranker, infer_category, multi_interest_scores, normalize_size
+from lemon_app.discovery_ops import (
+    compute_deal_signal,
+    fit_meta_ranker,
+    infer_category,
+    multi_interest_scores,
+    normalize_size,
+)
 from lemon_app.filters import deterministic_reject_reason, fit
 
 
@@ -343,20 +349,20 @@ class CatalogIndex:
         img_dir.mkdir(parents=True, exist_ok=True)
 
         fixtures = [
-            ('demo:1', 'Barbour', 'Olive Waxed Anorak Jacket', 'XL', 110.0, 'outerwear', (48, 62, 46), [0.9, 0.2, 0.1, 0.0], 1),
-            ('demo:2', 'Pendleton', 'Wide Dark Wool Pleated Pants 34x34', 'W34 L34', 42.0, 'pants', (34, 34, 38), [0.1, 0.9, 0.2, 0.0], 1),
-            ('demo:3', 'Woolrich', 'Charcoal Heavyweight Wool Sweater', 'L', 36.0, 'knits', (55, 55, 58), [0.2, 0.8, 0.4, 0.1], 1),
-            ('demo:4', 'Carhartt', 'Faded Tan Canvas Work Jacket', 'XL', 68.0, 'outerwear', (145, 118, 88), [0.8, 0.1, 0.5, 0.0], 1),
-            ('demo:5', 'L.L. Bean', 'Dark Plaid Flannel Overshirt', 'L Tall', 28.0, 'tops', (62, 42, 46), [0.3, 0.4, 0.8, 0.2], 0),
-            ('demo:6', 'Engineered Garments', 'Black Technical Cargo Trousers 34x34', '34x34', 88.0, 'pants', (28, 30, 32), [0.7, 0.7, 0.1, 0.1], 0),
-            ('demo:7', 'Barbour', 'Wool Tartan Plaid Scarf', 'OS', 34.0, 'accessories', (42, 54, 44), [0.5, 0.5, 0.5, 0.5], 0),
-            ('demo:8', 'Carhartt', 'Washed Indigo Denim Pants 34x34', '34x34', 45.0, 'pants', (45, 65, 95), [0.2, 0.3, 0.1, 0.9], 0),
+            ('demo:1', 'Barbour', 'Olive Waxed Anorak Jacket', 'XL', 110.0, 'outerwear', (48, 62, 46), [0.9, 0.2, 0.1, 0.0]),
+            ('demo:2', 'Pendleton', 'Wide Dark Wool Pleated Pants 34x34', 'W34 L34', 42.0, 'pants', (34, 34, 38), [0.1, 0.9, 0.2, 0.0]),
+            ('demo:3', 'Woolrich', 'Charcoal Heavyweight Wool Sweater', 'L', 36.0, 'knits', (55, 55, 58), [0.2, 0.8, 0.4, 0.1]),
+            ('demo:4', 'Carhartt', 'Faded Tan Canvas Work Jacket', 'XL', 68.0, 'outerwear', (145, 118, 88), [0.8, 0.1, 0.5, 0.0]),
+            ('demo:5', 'L.L. Bean', 'Dark Plaid Flannel Overshirt', 'L Tall', 28.0, 'tops', (62, 42, 46), [0.3, 0.4, 0.8, 0.2]),
+            ('demo:6', 'Engineered Garments', 'Black Technical Cargo Trousers 34x34', '34x34', 88.0, 'pants', (28, 30, 32), [0.7, 0.7, 0.1, 0.1]),
+            ('demo:7', 'Barbour', 'Wool Tartan Plaid Scarf', 'OS', 34.0, 'accessories', (42, 54, 44), [0.5, 0.5, 0.5, 0.5]),
+            ('demo:8', 'Carhartt', 'Washed Indigo Denim Pants 34x34', '34x34', 45.0, 'pants', (45, 65, 95), [0.2, 0.3, 0.1, 0.9]),
         ]
         self.embedding_mode = 'demo'
         self.brand_med = {'barbour': (175.0, 10), 'carhartt': (95.0, 15), 'pendleton': (65.0, 8), 'woolrich': (55.0, 6)}
         self.auth_map = {}
         self.items, self.by_id, self.by_key, vecs = [], {}, {}, []
-        for idx, (lk, brand, title, size_raw, price, cat, rgb, raw_v, vote) in enumerate(fixtures):
+        for idx, (lk, brand, title, size_raw, price, cat, rgb, raw_v) in enumerate(fixtures):
             p = img_dir / f'demo_{idx}.jpg'
             if not p.is_file():
                 Image.new('RGB', (240, 300), rgb).save(p, format='JPEG')

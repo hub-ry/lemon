@@ -8,13 +8,13 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import numpy as np
+from extract import OUT, ROOT
+from policy import fit
 from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
 
-from extract import OUT, ROOT
 from lemon_app.filters import deterministic_reject_reason
-from policy import fit
 
 
 def build_payload():

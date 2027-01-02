@@ -11,6 +11,8 @@ import urllib.request
 from collections import Counter
 
 import numpy as np
+from extract import OUT, ROOT
+from policy import fit
 from sklearn.metrics import average_precision_score, ndcg_score, roc_auc_score
 from sklearn.preprocessing import normalize
 from threadpoolctl import threadpool_limits
@@ -24,8 +26,6 @@ from lemon_app.discovery_ops import (
     multi_interest_scores,
 )
 from lemon_app.filters import deterministic_reject_reason
-from extract import OUT, ROOT
-from policy import fit
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))

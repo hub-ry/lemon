@@ -29,7 +29,7 @@ def photos(folder):
 
 def main(folder):
     import torch
-    from transformers import CLIPVisionModelWithProjection, CLIPImageProcessor
+    from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection
     torch.set_num_threads(5)
     name = 'openai/clip-vit-base-patch32'
     processor = CLIPImageProcessor.from_pretrained(name, local_files_only=True)

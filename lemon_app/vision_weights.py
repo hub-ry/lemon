@@ -15,7 +15,7 @@ def convert(weights):
         elif key.startswith('blocks.'):
             key = key.replace('blocks.', 'encoder.layers.').replace('.norm', '.layer_norm')
             if '.attn.qkv.' in key:
-                for name, block in zip('qkv', value.chunk(3)):
+                for name, block in zip('qkv', value.chunk(3), strict=True):
                     result[key.replace('attn.qkv', f'self_attn.{name}_proj')] = block
                 continue
             key = key.replace('attn.proj', 'self_attn.out_proj')
